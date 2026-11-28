@@ -14,6 +14,7 @@ from app.repositories.async_compliance_case_repository import (
     AsyncComplianceCaseHistoryRepository,
     AsyncComplianceCaseRepository,
 )
+from app.repositories.async_tenant_scoped_repository import resolve_async_tenant_id
 from app.schemas.compliance_case import ComplianceCaseCreate, ComplianceCaseUpdate
 from app.services.async_audit_service import AsyncAuditService
 from app.services.async_case_priority_service import AsyncCasePriorityService
@@ -33,11 +34,18 @@ from app.utils.errors import bad_request, not_found
 
 class AsyncComplianceService:
     def __init__(self, db: AsyncSession, tenant_id: UUID) -> None:
+        resolved_tenant_id = resolve_async_tenant_id(db, tenant_id)
+        assert resolved_tenant_id is not None
+
         self.db = db
-        self.tenant_id = tenant_id
-        self.db.info["tenant_id"] = tenant_id
-        self.repository = AsyncComplianceCaseRepository(db, tenant_id)
-        self.history_repository = AsyncComplianceCaseHistoryRepository(db, tenant_id)
+        self.tenant_id = resolved_tenant_id
+        # Bind context only after verifying that the session is not already
+        # carrying a different tenant. Never overwrite a conflicting scope.
+        self.db.info["tenant_id"] = resolved_tenant_id
+        self.repository = AsyncComplianceCaseRepository(db, resolved_tenant_id)
+        self.history_repository = AsyncComplianceCaseHistoryRepository(
+            db, resolved_tenant_id
+        )
         self.audit_service = AsyncAuditService(db)
 
     async def _get_tenant_user(self, user_id: UUID) -> User:

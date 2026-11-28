@@ -1,8 +1,9 @@
 # Database connection pools and production capacity
 
 FinPilot uses two SQLAlchemy engines because synchronous endpoints/workers and
-native-async endpoints have different session APIs. Each engine owns an
-independent connection pool in **each Python process**.
+native-async endpoints have different session APIs. Both engines connect to the
+same PostgreSQL database, but each has an independent connection pool in **each
+Python process**.
 
 ## Configuration
 
@@ -32,10 +33,11 @@ but it cannot safely replay an application transaction that failed midway.
 The repository's Docker Compose stack currently defines three API instances
 (`backend`, `backend-2`, `backend-3`) and four separate database-backed worker
 processes (SLA monitor, analytics aggregator, report export, webhook delivery).
-The workers currently use the synchronous session factory. The API processes
-may use both pools.
+The workers currently use the synchronous session factory. API processes may
+use both pools as they serve a mixture of retained synchronous and native-async
+routes.
 
-With the defaults above:
+With the defaults above, if all pools are used to their configured maximum:
 
 - One API process can open at most `(3 + 2) + (5 + 3) = 13` pooled connections.
 - Three API processes can open at most `3 x 13 = 39` pooled connections.
@@ -43,12 +45,13 @@ With the defaults above:
 - Four worker processes can open at most `4 x 5 = 20` pooled connections.
 - The modeled maximum for those seven processes is therefore **59** connections.
 
-This is a capacity estimate, not a measured concurrency requirement or a
-universal production recommendation. Add any extra API replicas, worker
-replicas, scheduled jobs, migration processes, administrative tools, and other
-applications that use the same PostgreSQL server. Allow capacity for PostgreSQL
-administration and operational headroom. Confirm the actual server limit rather
-than assuming a default value.
+This is an upper-bound capacity estimate, not a measured concurrency requirement
+or universal production recommendation. An engine can be initialized without
+having checked out a physical connection; count pools that the process actually
+uses. Add extra API replicas, Uvicorn workers, worker replicas, scheduled jobs,
+migration processes, administrative tools and other database clients. Allow
+capacity for PostgreSQL administration and operational headroom. Confirm the
+actual server limit rather than assuming a default value.
 
 Use this formula when the deployment topology changes:
 
@@ -63,40 +66,28 @@ sync pool maximum  = DATABASE_SYNC_POOL_SIZE + DATABASE_SYNC_MAX_OVERFLOW
 async pool maximum = DATABASE_ASYNC_POOL_SIZE + DATABASE_ASYNC_MAX_OVERFLOW
 ```
 
-A process that creates an engine but never checks out a connection does not
-consume a physical PostgreSQL connection. Count the pools that the process
-actually uses, and revisit the calculation if workers begin using async
-sessions. Each Uvicorn worker process has its own independent pools too.
+Each Uvicorn worker process has its own independent pools too. Do not raise
+PostgreSQL `max_connections` or application pool limits blindly. More
+connections consume database memory and scheduling resources; measure pool
+waiting, query duration and PostgreSQL headroom first.
 
-Do not raise PostgreSQL `max_connections` or the application pool limits
-blindly. More connections consume database memory and scheduling resources;
-measure checkout pressure and query duration before increasing capacity.
+## Inspecting pool status
 
-## Inspecting the pools
+`get_database_pool_status()` in `app.core.database` reports the sync and async
+pool counters **for the Python process in which the function runs** without
+opening a connection. It can be useful when called inside the API process, for
+example through a temporary, authenticated, internal-only diagnostic hook that
+executes in that same worker.
 
-The helper `get_database_pool_status()` returns counters for the current Python
-process without opening a connection. From `backend/`, run:
+Important: a command such as
+`docker compose exec backend uv run python -c "...get_database_pool_status()..."`
+starts a separate Python process. Its counters describe that short-lived
+process's newly initialized pools, **not** the already-running Uvicorn worker's
+live pools. Do not use that command as evidence of live API pool checkout
+pressure. The same applies to running the command directly on the host while
+the API runs in Docker.
 
-```powershell
-uv run python -c "from pprint import pprint; from app.core.database import get_database_pool_status; pprint(get_database_pool_status())"
-```
-
-Inside the local Compose stack, inspect each API container separately:
-
-```powershell
-docker compose -f docker/docker-compose.yml exec backend uv run python -c "from pprint import pprint; from app.core.database import get_database_pool_status; pprint(get_database_pool_status())"
-docker compose -f docker/docker-compose.yml exec backend-2 uv run python -c "from pprint import pprint; from app.core.database import get_database_pool_status; pprint(get_database_pool_status())"
-docker compose -f docker/docker-compose.yml exec backend-3 uv run python -c "from pprint import pprint; from app.core.database import get_database_pool_status; pprint(get_database_pool_status())"
-```
-
-The result is local to the process where the command runs; it is not an
-aggregate across replicas. A `current_overflow` value below zero is normal when
-the pool has not yet opened its configured number of persistent connections.
-`checked_out` is the most useful immediate indicator of connections currently
-borrowed by that process. Compare it with the pool's maximum and correlate it
-with request latency and PostgreSQL activity.
-
-PostgreSQL-side inspection:
+For live database-side connection counts, use PostgreSQL's `pg_stat_activity`:
 
 ```sql
 SHOW max_connections;
@@ -104,35 +95,41 @@ SHOW max_connections;
 SELECT
     application_name,
     state,
+    wait_event_type,
+    wait_event,
     count(*) AS connections
 FROM pg_stat_activity
 WHERE datname = current_database()
-GROUP BY application_name, state
-ORDER BY application_name, state;
+GROUP BY application_name, state, wait_event_type, wait_event
+ORDER BY application_name, state, wait_event_type, wait_event;
 ```
 
 `DATABASE_APPLICATION_NAME` is passed to psycopg for both engines. Give it a
 role- or instance-specific value through the runtime environment where possible
-(for example, `finpilot-api-1`, `finpilot-api-2`, `finpilot-report-worker`). This
-makes it easier to distinguish pools in `pg_stat_activity`. The shared Compose
-`.env` intentionally provides a common default; override it per service if you
-need per-container attribution.
+(for example, `finpilot-api-1`, `finpilot-api-2`, `finpilot-api-3`,
+`finpilot-report-worker`). This makes it easier to distinguish pools in
+`pg_stat_activity`. The shared Compose `.env` intentionally provides a common
+default; override it per service if you need per-container attribution.
 
-To investigate pool checkout/checkin behavior temporarily, set
-`DATABASE_POOL_LOGGING=true` for the affected process and restart it. This is
-verbose and should normally be disabled after diagnosis; do not leave it enabled
-indefinitely in a high-volume production deployment.
+To investigate pool checkout/checkin behavior for the actual API process,
+temporarily set `DATABASE_POOL_LOGGING=true` for the affected service and restart
+that service. Inspect its logs while the workload runs. This is verbose and
+should normally be disabled after diagnosis; do not leave it enabled indefinitely
+in a high-volume production deployment.
 
 ## Session and transaction practices
 
-- Keep one SQLAlchemy session per request or worker unit of work. Never share a
-  `Session` or `AsyncSession` concurrently between tasks.
+- Keep one SQLAlchemy `Session` or `AsyncSession` per request or worker unit of
+  work. Never share one `AsyncSession` concurrently between tasks.
 - Close sessions promptly. The FastAPI dependencies in `app.core.database`
-  continue to close sync and async sessions at the end of their dependency scope.
-- Do not hold a database transaction open while waiting for an external HTTP,
-  AI, email, OCR, or storage provider. Read/claim the data, commit or release
-  locks, perform the external work, then open a fresh transaction to persist
-  the result where the workflow permits it.
+  close sync and async sessions at the end of their dependency scope. Jobs must
+  create and close their own sessions.
+- Match the route/service stack to the session type. Do not run synchronous ORM
+  work directly inside `async def` handlers or services.
+- Do not hold a database transaction open while waiting for external HTTP, AI,
+  email, OCR or storage providers. Read/claim the data, commit or release locks,
+  perform the external work, then open a suitable transaction to persist the
+  result where the workflow permits it.
 - Keep worker batches bounded. A long-lived worker process may reuse its engine
   and pool, but each unit of work should release its session before sleeping or
   waiting for the next item.
@@ -141,22 +138,23 @@ indefinitely in a high-volume production deployment.
 
 ## Readiness behavior
 
-`/ready` now verifies both the synchronous and asynchronous database paths with
+`/ready` verifies both the synchronous and asynchronous database paths with
 small `SELECT 1` queries. A failure in either pool returns HTTP 503. `/health`
 remains a lightweight process liveness endpoint and does not require PostgreSQL.
 
 ## Rollout guidance
 
-1. Back up the database and deploy these pool settings to a non-production
-   environment first.
+1. Back up the database and deploy pool settings to a non-production environment
+   first.
 2. Check that both `/ready` and `/health` pass.
-3. Inspect pool counters in each API process and query `pg_stat_activity` while
-   running a representative load test.
+3. Run representative sync and async workloads; inspect PostgreSQL connection
+   counts and enable pool logging temporarily when deeper checkout diagnostics
+   are needed.
 4. Watch pool checkout timeouts, PostgreSQL connection count, query latency,
-   CPU and memory. Increase pool sizes only when measurements show that waiting
-   for connections is the bottleneck and PostgreSQL has safe spare capacity.
-5. Repeat the capacity calculation whenever API replicas, Uvicorn workers,
-   background workers or other database clients change.
+   CPU and memory. Increase pool sizes only when measurements show waiting for
+   connections is the bottleneck and PostgreSQL has safe spare capacity.
+5. Repeat the connection-budget calculation whenever API replicas, Uvicorn
+   workers, background workers or other database clients change.
 
 The configured defaults are a conservative starting point for the current
 repository Compose topology. They still need validation against the target

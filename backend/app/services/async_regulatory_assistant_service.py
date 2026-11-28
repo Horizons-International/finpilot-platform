@@ -1,5 +1,6 @@
 """Native-async regulatory knowledge search and source-grounded Q&A."""
 
+import logging
 import re
 from time import monotonic
 from typing import Any
@@ -29,11 +30,13 @@ from app.schemas.regulatory_assistant import (
 )
 from app.services.async_ai_prompt_loader import AsyncAIPromptLoader
 from app.services.async_ai_usage_service import AsyncAIUsageService
+from app.services.async_subscription_service import record_subscription_usage
 from app.utils.enums import AIFunction
 from app.utils.errors import bad_request
 
 SOURCE_EXCERPT_MAX_CHARACTERS = 700
 CITATION_PATTERN = re.compile(r"\[(S\d+)\]")
+logger = logging.getLogger(__name__)
 
 
 class AsyncRegulatoryAssistantService:
@@ -131,20 +134,16 @@ class AsyncRegulatoryAssistantService:
         started = monotonic()
         query_id = uuid4()
         model_name = settings.AI_MODEL or ""
+
+        # Reserve at the beginning of the answer workflow. This also preserves
+        # the existing metering semantics for source-free abstentions and failed
+        # answer attempts, while rejecting over-quota calls before retrieval or AI.
+        await record_subscription_usage(self.db, self.tenant_id, "ai_requests")
+
         try:
             sources = self._sources(await self._retrieve(request))
             if not sources:
-                elapsed = int((monotonic() - started) * 1000)
-                await self.usage.record(
-                    user_id=self.user_id,
-                    feature="REGULATORY_ASSISTANT",
-                    model=model_name,
-                    input_tokens=0,
-                    output_tokens=0,
-                    response_time=elapsed,
-                    commit=True,
-                )
-                return RegulatoryAssistantAnswerResponse(
+                response = RegulatoryAssistantAnswerResponse(
                     query_id=query_id,
                     question=request.question,
                     answer=(
@@ -170,67 +169,61 @@ class AsyncRegulatoryAssistantService:
                     provider_name="knowledge-base",
                     model=settings.AI_MODEL,
                 )
-
-            system_prompt, prompt_id = await self._load_system_prompt()
-            prompt_sources: list[dict[str, Any]] = [
-                {
-                    "reference": f"[{source.reference}]",
-                    "document_id": str(source.document_id),
-                    "chunk_id": str(source.chunk_id),
-                    "title": source.title,
-                    "category": source.category.value,
-                    "version": source.version,
-                    "similarity": source.similarity,
-                    "content": source.excerpt,
-                }
-                for source in sources
-            ]
-            prompt = build_regulatory_prompt(
-                system_prompt=system_prompt,
-                question=request.question,
-                sources=prompt_sources,
-            )
-            async with AsyncAIService(provider=get_async_ai_provider()) as ai:
-                response = await ai.generate(
-                    AIRequest(
-                        request_type=AIRequestType.COMPLIANCE_ASSISTANT,
-                        prompt=prompt,
-                        structured=True,
+                input_tokens = 0
+                output_tokens = 0
+            else:
+                system_prompt, prompt_id = await self._load_system_prompt()
+                prompt_sources: list[dict[str, Any]] = [
+                    {
+                        "reference": f"[{source.reference}]",
+                        "document_id": str(source.document_id),
+                        "chunk_id": str(source.chunk_id),
+                        "title": source.title,
+                        "category": source.category.value,
+                        "version": source.version,
+                        "similarity": source.similarity,
+                        "content": source.excerpt,
+                    }
+                    for source in sources
+                ]
+                prompt = build_regulatory_prompt(
+                    system_prompt=system_prompt,
+                    question=request.question,
+                    sources=prompt_sources,
+                )
+                async with AsyncAIService(provider=get_async_ai_provider()) as ai:
+                    ai_response = await ai.generate(
+                        AIRequest(
+                            request_type=AIRequestType.COMPLIANCE_ASSISTANT,
+                            prompt=prompt,
+                            structured=True,
+                        )
                     )
+                if ai_response.structured_data is None:
+                    raise AIProviderError(
+                        "AI provider returned no structured regulatory answer."
+                    )
+                result = AIComplianceResult.model_validate(ai_response.structured_data)
+                answer = self._validated_citations(result.summary, sources)
+                response = RegulatoryAssistantAnswerResponse(
+                    query_id=query_id,
+                    question=request.question,
+                    answer=answer,
+                    key_points=result.findings,
+                    recommendation=result.recommendation,
+                    limitations=(
+                        "This response summarizes retrieved information and is not a "
+                        "final legal opinion or binding regulatory determination."
+                    ),
+                    confidence=max(0.0, min(1.0, result.confidence)),
+                    source_count=len(sources),
+                    sources=sources,
+                    prompt_id=prompt_id,
+                    provider_name=ai_response.provider_name,
+                    model=settings.AI_MODEL,
                 )
-            if response.structured_data is None:
-                raise AIProviderError(
-                    "AI provider returned no structured regulatory answer."
-                )
-            result = AIComplianceResult.model_validate(response.structured_data)
-            answer = self._validated_citations(result.summary, sources)
-            elapsed = int((monotonic() - started) * 1000)
-            await self.usage.record(
-                user_id=self.user_id,
-                feature="REGULATORY_ASSISTANT",
-                model=model_name,
-                input_tokens=response.input_tokens,
-                output_tokens=response.output_tokens,
-                response_time=elapsed,
-                commit=True,
-            )
-            return RegulatoryAssistantAnswerResponse(
-                query_id=query_id,
-                question=request.question,
-                answer=answer,
-                key_points=result.findings,
-                recommendation=result.recommendation,
-                limitations=(
-                    "This response summarizes retrieved information and is not a "
-                    "final legal opinion or binding regulatory determination."
-                ),
-                confidence=max(0.0, min(1.0, result.confidence)),
-                source_count=len(sources),
-                sources=sources,
-                prompt_id=prompt_id,
-                provider_name=response.provider_name,
-                model=settings.AI_MODEL,
-            )
+                input_tokens = ai_response.input_tokens
+                output_tokens = ai_response.output_tokens
         except Exception as exc:
             elapsed = int((monotonic() - started) * 1000)
             try:
@@ -243,7 +236,28 @@ class AsyncRegulatoryAssistantService:
                     response_time=elapsed,
                     error_message=str(exc),
                     commit=True,
+                    meter_subscription=False,
                 )
             except Exception:
-                pass
+                logger.exception("Failed to persist failed regulatory AI telemetry.")
             raise
+
+        # Keep telemetry outside the failure handler: a logging failure must not
+        # turn a successful answer into a failed request or trigger a second log.
+        elapsed = int((monotonic() - started) * 1000)
+        try:
+            await self.usage.record(
+                user_id=self.user_id,
+                feature="REGULATORY_ASSISTANT",
+                model=model_name,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                response_time=elapsed,
+                commit=True,
+                meter_subscription=False,
+            )
+        except Exception:
+            logger.exception(
+                "Regulatory AI answer completed but telemetry was not saved."
+            )
+        return response
