@@ -217,7 +217,8 @@ class FinPilotPerformanceUser(HttpUser):
             **kwargs,
         ) as response:
             if response.status_code not in expected:
-                response.failure(f"Unexpected HTTP {response.status_code}")
+                detail = self._safe_response_summary(response)
+                response.failure(f"Unexpected HTTP {response.status_code}: {detail}")
             else:
                 response.success()
         return response
