@@ -54,6 +54,14 @@ async def _record_security_event(
     request: Request,
     details: dict[str, Any] | None = None,
 ) -> None:
+    if user is not None:
+        active_tenant_id = db.info.get("tenant_id")
+        if active_tenant_id not in (None, user.tenant_id):
+            raise ValueError("Security event tenant does not match the active session.")
+        # The event belongs to this verified user. Bind the tenant before flush,
+        # including the idle-timeout path that exits before normal auth setup.
+        db.info["tenant_id"] = user.tenant_id
+
     db.add(
         SecurityEvent(
             tenant_id=user.tenant_id if user is not None else None,

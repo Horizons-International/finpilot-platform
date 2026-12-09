@@ -22,6 +22,10 @@ from app.models.user import User
 from app.models.user_session import UserSession
 from app.services.audit_service import AuditService
 from app.services.security_event_service import record_security_event
+from app.services.subscription_service import (
+    is_billing_exempt_path,
+    record_subscription_usage,
+)
 from app.utils.date_time import utc_now
 from app.utils.enums import AuditEventType, TenantStatus, UserRole, UserStatus
 from app.utils.errors import unauthorized
@@ -284,11 +288,6 @@ def get_current_user(
     request.state.tenant_id = user.tenant_id
 
     # Bill authenticated API calls before dispatch, so exhausted plans fail closed.
-    from app.services.subscription_service import (
-        is_billing_exempt_path,
-        record_subscription_usage,
-    )
-
     if not is_billing_exempt_path(request.url.path):
         record_subscription_usage(db, user.tenant_id, "api_calls")
 

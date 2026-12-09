@@ -1,10 +1,11 @@
 import time
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.ai_assistant import router as ai_assistant_router
 from app.api.ai_model_metrics import router as ai_model_metrics_router
@@ -101,6 +102,7 @@ from app.core.exceptions import (
 from app.core.logger import get_logger, setup_logging
 from app.core.responses import APIResponse
 from app.core.tenant_filter import install_tenant_filter
+from app.frontend import install_frontend
 from app.middleware.api_key_usage import APIKeyUsageMiddleware
 from app.middleware.audit_access import AuditAccessMiddleware
 from app.middleware.request_id import RequestIDMiddleware
@@ -113,6 +115,72 @@ validate_data_protection_environment()
 setup_logging()
 logger = get_logger(__name__)
 install_tenant_filter()
+
+
+class RequestLoggingMiddleware:
+    """Log HTTP requests without wrapping or consuming response streams."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(
+        self,
+        scope: Scope,
+        receive: Receive,
+        send: Send,
+    ) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        start_time = time.perf_counter()
+        status_code: int | None = None
+
+        method = scope.get("method", "UNKNOWN")
+        path = scope.get("path", "UNKNOWN")
+
+        async def logging_send(message: Message) -> None:
+            nonlocal status_code
+
+            if message["type"] == "http.response.start":
+                status_code = int(message["status"])
+
+            # Forward the original ASGI message unchanged.
+            # This preserves normal bodies, streaming responses,
+            # file responses and http.response.pathsend.
+            await send(message)
+
+        try:
+            await self.app(scope, receive, logging_send)
+
+        except Exception:
+            elapsed_time = (time.perf_counter() - start_time) * 1000
+
+            state = scope.get("state", {})
+            request_id = state.get("request_id", "unknown")
+
+            logger.exception(
+                ("Request ID=%s | %s %s | unexpected error | %.2fms"),
+                request_id,
+                method,
+                path,
+                elapsed_time,
+            )
+            raise
+
+        elapsed_time = (time.perf_counter() - start_time) * 1000
+
+        state = scope.get("state", {})
+        request_id = state.get("request_id", "unknown")
+
+        logger.info(
+            "Request ID=%s | %s %s | %s | %.2fms",
+            request_id,
+            method,
+            path,
+            status_code if status_code is not None else "unknown",
+            elapsed_time,
+        )
 
 
 @asynccontextmanager
@@ -253,28 +321,7 @@ async def get_me(
     )
 
 
-@app.middleware("http")
-async def log_requests(request: Request, call_next):
-    start_time = time.perf_counter()
-    try:
-        response = await call_next(request)
-        elapsed_time = (time.perf_counter() - start_time) * 1000
-        request_id = getattr(request.state, "request_id", "unknown")
-        logger.info(
-            "Request ID=%s | %s %s | %s | %.2fms",
-            request_id,
-            request.method,
-            request.url.path,
-            response.status_code,
-            elapsed_time,
-        )
-        return response
-    except Exception:
-        request_id = getattr(request.state, "request_id", "unknown")
-        logger.exception(
-            "Request ID=%s | %s %s | unexpected error",
-            request_id,
-            request.method,
-            request.url.path,
-        )
-        raise
+app.add_middleware(RequestLoggingMiddleware)
+
+
+install_frontend(app)

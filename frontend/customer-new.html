@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10243a">
+  <title>New customer | FinPilot</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css"
+        rel="stylesheet"
+        integrity="sha384-yEPZ7jP9S0QKiUQ0m3jjsO4ProIW7wvR9gXkI7JOGa2XVsw53Yke2bsdkBbjmmiX"
+        crossorigin="anonymous">
+  <link href="/static/css/app.css" rel="stylesheet">
+  <script src="/static/js/api.js" defer></script>
+  <script src="/static/js/auth.js" defer></script>
+  <script src="/static/js/customers.js" defer></script>
+</head>
+<body class="app-page">
+  <div class="app-shell">
+    <aside class="app-sidebar d-none d-lg-flex">
+      <a class="brand brand-sidebar" href="/dashboard"><span class="brand-symbol">F</span><span>FinPilot</span></a>
+      <div class="sidebar-label">WORKSPACE</div>
+      <nav class="sidebar-nav" aria-label="Main navigation">
+        <a class="sidebar-link" href="/dashboard"><span class="nav-glyph">⌂</span><span>Overview</span></a>
+        <a class="sidebar-link active" href="/customers" aria-current="page"><span class="nav-glyph">▤</span><span>Customers</span></a>
+        <span class="sidebar-link disabled" aria-disabled="true"><span class="nav-glyph">✓</span><span>Verification</span><span class="nav-next">Coming soon</span></span>
+        <span class="sidebar-link disabled" aria-disabled="true"><span class="nav-glyph">◈</span><span>Compliance</span><span class="nav-next">Coming soon</span></span>
+        <span class="sidebar-link disabled" aria-disabled="true"><span class="nav-glyph">▧</span><span>Documents</span><span class="nav-next">Coming soon</span></span>
+      </nav>
+      <div class="sidebar-label sidebar-label-spaced">OPERATIONS</div>
+      <nav class="sidebar-nav" aria-label="Operations navigation">
+        <span class="sidebar-link disabled" aria-disabled="true"><span class="nav-glyph">☷</span><span>Tasks</span><span class="nav-next">Coming soon</span></span>
+        <span class="sidebar-link disabled" aria-disabled="true"><span class="nav-glyph">▥</span><span>Reports</span><span class="nav-next">Coming soon</span></span>
+      </nav>
+      <div class="sidebar-label sidebar-label-spaced">ACCOUNT</div>
+      <nav class="sidebar-nav" aria-label="Account navigation">
+        <a class="sidebar-link" href="/account"><span class="nav-glyph">◉</span><span>My Account</span></a>
+      </nav>
+
+      <div class="sidebar-bottom">
+        <div class="sidebar-environment"><span class="status-dot"></span> API-connected frontend</div>
+        <span class="sidebar-version">FinPilot · Customer management</span>
+      </div>
+    </aside>
+    <div class="app-main">
+      <header class="app-topbar">
+        <div class="d-flex align-items-center gap-3">
+          <button class="btn btn-outline-secondary btn-sm d-lg-none" type="button" data-bs-toggle="offcanvas" data-bs-target="#mobile-navigation" aria-controls="mobile-navigation" aria-label="Open navigation">☰</button>
+          <div><div class="topbar-kicker">FINPILOT WORKSPACE</div><div class="topbar-title">Create customer</div></div>
+        </div>
+        <div class="d-flex align-items-center gap-3">
+          <div class="text-end d-none d-sm-block"><div id="user-name" class="user-name">Loading user…</div><div id="user-role" class="user-role">Verifying session</div></div>
+          <div id="user-avatar" class="user-avatar" aria-hidden="true">F</div>
+          <button id="logout-button" class="btn btn-outline-secondary btn-sm" type="button">Sign out</button>
+        </div>
+      </header>
+      <div class="offcanvas offcanvas-start mobile-navigation" tabindex="-1" id="mobile-navigation" aria-labelledby="mobile-navigation-label">
+        <div class="offcanvas-header"><a class="brand" href="/dashboard"><span class="brand-symbol">F</span><span>FinPilot</span></a><button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button></div>
+        <div class="offcanvas-body"><div id="mobile-navigation-label" class="sidebar-label">WORKSPACE</div><nav class="sidebar-nav" aria-label="Mobile navigation"><a class="sidebar-link" href="/dashboard"><span class="nav-glyph">⌂</span><span>Overview</span></a><a class="sidebar-link active" href="/customers" aria-current="page"><span class="nav-glyph">▤</span><span>Customers</span></a><a class="sidebar-link" href="/account"><span class="nav-glyph">◉</span><span>My Account</span></a></nav></div>
+      </div>
+      <main class="workspace-content">
+        
+        <div class="page-heading"><div><p class="eyebrow">CUSTOMER LIFECYCLE</p><h1>New customer</h1><p class="page-subtitle">Create a customer record in your current tenant.</p></div><a href="/customers" class="btn btn-outline-secondary">Back to customers</a></div>
+        <div id="customer-form-alert" class="alert d-none" role="alert"></div>
+        <form id="customer-create-form" class="customer-form-card" novalidate>
+          <div class="customer-form-section">Personal information</div>
+          <div class="row g-3 mb-4">
+            <div class="col-12 col-md-4"><label for="first-name" class="form-label">First name <span class="text-danger">*</span></label><input id="first-name" name="first_name" class="form-control" type="text" minlength="1" maxlength="100" autocomplete="given-name" required></div>
+            <div class="col-12 col-md-4"><label for="middle-name" class="form-label">Middle name</label><input id="middle-name" name="middle_name" class="form-control" type="text" maxlength="100" autocomplete="additional-name"></div>
+            <div class="col-12 col-md-4"><label for="last-name" class="form-label">Last name <span class="text-danger">*</span></label><input id="last-name" name="last_name" class="form-control" type="text" minlength="1" maxlength="100" autocomplete="family-name" required></div>
+            <div class="col-12 col-md-6"><label for="date-of-birth" class="form-label">Date of birth</label><input id="date-of-birth" name="date_of_birth" class="form-control" type="date" autocomplete="bday"></div>
+            <div class="col-12 col-md-6"><label for="nationality" class="form-label">Nationality</label><input id="nationality" name="nationality" class="form-control" type="text" maxlength="100" autocomplete="country-name"></div>
+            <div class="col-12 col-md-6"><label for="country-of-residence" class="form-label">Country of residence</label><input id="country-of-residence" name="country_of_residence" class="form-control" type="text" maxlength="100" autocomplete="country-name"></div>
+          </div>
+          <div class="customer-form-section">Contact information</div>
+          <div class="row g-3 mb-4">
+            <div class="col-12 col-md-6"><label for="email" class="form-label">Email address <span class="text-danger">*</span></label><input id="email" name="email" class="form-control" type="email" maxlength="255" autocomplete="email" required></div>
+            <div class="col-12 col-md-6"><label for="phone-number" class="form-label">Phone number <span class="text-danger">*</span></label><input id="phone-number" name="phone_number" class="form-control" type="tel" minlength="1" maxlength="30" autocomplete="tel" placeholder="Include country code where possible" required></div>
+          </div>
+          <div class="alert alert-info py-2" style="font-size:.76rem">New customer records are created with status <strong>New</strong>. Verification and status changes are handled through their respective workflows.</div>
+          <div class="customer-form-actions"><a class="btn btn-outline-secondary" href="/customers">Cancel</a><button id="create-customer-submit" class="btn btn-primary" type="submit">Create customer</button></div>
+        </form>
+
+        <footer class="workspace-footer"><span>FinPilot · Customer management</span><span>Customer data is retrieved from your authenticated tenant.</span></footer>
+      </main>
+    </div>
+  </div>
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js"
+          integrity="sha384-WyOxWvTyr1QaMPfiPJSv76iReVthorl5uWlFtZPyK0IEB0hGzo9y5Bp9mYanr8Bu"
+          crossorigin="anonymous"></script>
+</body>
+</html>

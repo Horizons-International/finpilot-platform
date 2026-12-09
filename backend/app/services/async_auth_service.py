@@ -297,6 +297,15 @@ class AsyncAuthService:
         ):
             raise unauthorized("Invalid refresh token session")
 
+        # The refresh token, server-side session, and active user have now been
+        # cross-checked. Bind the verified tenant before either the idle-timeout
+        # security-event write or the normal token-issuance path. Do not replace
+        # a different tenant context if the session was already bound elsewhere.
+        active_tenant_id = self.db.info.get("tenant_id")
+        if active_tenant_id not in (None, user.tenant_id):
+            raise unauthorized("Invalid refresh token session")
+        self.db.info["tenant_id"] = user.tenant_id
+
         idle_cutoff = now - timedelta(minutes=settings.SESSION_IDLE_TIMEOUT_MINUTES)
         if session.last_seen_at is None or session.last_seen_at <= idle_cutoff:
             session.revoked_at = now
@@ -314,7 +323,6 @@ class AsyncAuthService:
             await self.db.commit()
             raise unauthorized("Session expired after inactivity")
 
-        self.db.info["tenant_id"] = user.tenant_id
         access_token = create_access_token(
             data={
                 "sub": str(user.id),
