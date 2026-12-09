@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10243a">
+  <title>Customer details | FinPilot</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css"
+        rel="stylesheet"
+        integrity="sha384-yEPZ7jP9S0QKiUQ0m3jjsO4ProIW7wvR9gXkI7JOGa2XVsw53Yke2bsdkBbjmmiX"
+        crossorigin="anonymous">
+  <link href="/static/css/app.css" rel="stylesheet">
+  <script src="/static/js/api.js" defer></script>
+  <script src="/static/js/auth.js" defer></script>
+  <script src="/static/js/customers.js" defer></script>
+</head>
+<body class="app-page">
+  <div class="app-shell">
+    <aside class="app-sidebar d-none d-lg-flex">
+      <a class="brand brand-sidebar" href="/dashboard"><span class="brand-symbol">F</span><span>FinPilot</span></a>
+      <div class="sidebar-label">WORKSPACE</div>
+      <nav class="sidebar-nav" aria-label="Main navigation">
+        <a class="sidebar-link" href="/dashboard"><span class="nav-glyph">⌂</span><span>Overview</span></a>
+        <a class="sidebar-link active" href="/customers" aria-current="page"><span class="nav-glyph">▤</span><span>Customers</span></a>
+        <span class="sidebar-link disabled" aria-disabled="true"><span class="nav-glyph">✓</span><span>Verification</span><span class="nav-next">Coming soon</span></span>
+        <span class="sidebar-link disabled" aria-disabled="true"><span class="nav-glyph">◈</span><span>Compliance</span><span class="nav-next">Coming soon</span></span>
+        <span class="sidebar-link disabled" aria-disabled="true"><span class="nav-glyph">▧</span><span>Documents</span><span class="nav-next">Coming soon</span></span>
+      </nav>
+      <div class="sidebar-label sidebar-label-spaced">OPERATIONS</div>
+      <nav class="sidebar-nav" aria-label="Operations navigation">
+        <span class="sidebar-link disabled" aria-disabled="true"><span class="nav-glyph">☷</span><span>Tasks</span><span class="nav-next">Coming soon</span></span>
+        <span class="sidebar-link disabled" aria-disabled="true"><span class="nav-glyph">▥</span><span>Reports</span><span class="nav-next">Coming soon</span></span>
+      </nav>
+      <div class="sidebar-label sidebar-label-spaced">ACCOUNT</div>
+      <nav class="sidebar-nav" aria-label="Account navigation">
+        <a class="sidebar-link" href="/account"><span class="nav-glyph">◉</span><span>My Account</span></a>
+      </nav>
+
+      <div class="sidebar-bottom">
+        <div class="sidebar-environment"><span class="status-dot"></span> API-connected frontend</div>
+        <span class="sidebar-version">FinPilot · Customer management</span>
+      </div>
+    </aside>
+    <div class="app-main">
+      <header class="app-topbar">
+        <div class="d-flex align-items-center gap-3">
+          <button class="btn btn-outline-secondary btn-sm d-lg-none" type="button" data-bs-toggle="offcanvas" data-bs-target="#mobile-navigation" aria-controls="mobile-navigation" aria-label="Open navigation">☰</button>
+          <div><div class="topbar-kicker">FINPILOT WORKSPACE</div><div class="topbar-title">Customer profile</div></div>
+        </div>
+        <div class="d-flex align-items-center gap-3">
+          <div class="text-end d-none d-sm-block"><div id="user-name" class="user-name">Loading user…</div><div id="user-role" class="user-role">Verifying session</div></div>
+          <div id="user-avatar" class="user-avatar" aria-hidden="true">F</div>
+          <button id="logout-button" class="btn btn-outline-secondary btn-sm" type="button">Sign out</button>
+        </div>
+      </header>
+      <div class="offcanvas offcanvas-start mobile-navigation" tabindex="-1" id="mobile-navigation" aria-labelledby="mobile-navigation-label">
+        <div class="offcanvas-header"><a class="brand" href="/dashboard"><span class="brand-symbol">F</span><span>FinPilot</span></a><button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button></div>
+        <div class="offcanvas-body"><div id="mobile-navigation-label" class="sidebar-label">WORKSPACE</div><nav class="sidebar-nav" aria-label="Mobile navigation"><a class="sidebar-link" href="/dashboard"><span class="nav-glyph">⌂</span><span>Overview</span></a><a class="sidebar-link active" href="/customers" aria-current="page"><span class="nav-glyph">▤</span><span>Customers</span></a><a class="sidebar-link" href="/account"><span class="nav-glyph">◉</span><span>My Account</span></a></nav></div>
+      </div>
+      <main class="workspace-content">
+        
+        <div class="page-heading"><div><p class="eyebrow">CUSTOMER LIFECYCLE</p><h1 id="customer-detail-title">Customer details</h1><p id="customer-detail-subtitle" class="page-subtitle">Loading customer record…</p></div><a href="/customers" class="btn btn-outline-secondary">Back to customers</a></div>
+        <div id="customer-detail-alert" class="alert d-none" role="alert"></div>
+        <div id="customer-detail-loading" class="content-card text-center py-5"><div class="spinner-border spinner-border-sm text-primary" role="status"><span class="visually-hidden">Loading</span></div><p class="mt-3 mb-0 text-secondary" style="font-size:.8rem">Retrieving customer record…</p></div>
+        <div id="customer-detail-content" class="d-none">
+          <section class="content-card mb-3">
+            <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3"><div><p class="eyebrow mb-2">CUSTOMER PROFILE</p><h3 id="customer-full-name" class="mb-1">—</h3><span id="customer-record-id" class="customer-inline-id">—</span></div><span id="customer-detail-status" class="customer-status">—</span></div>
+            <div class="customer-detail-grid">
+              <dl class="customer-detail-item"><dt>Email address</dt><dd id="detail-email">—</dd></dl>
+              <dl class="customer-detail-item"><dt>Phone number</dt><dd id="detail-phone">—</dd></dl>
+              <dl class="customer-detail-item"><dt>Date of birth</dt><dd id="detail-date-of-birth">—</dd></dl>
+              <dl class="customer-detail-item"><dt>Nationality</dt><dd id="detail-nationality">—</dd></dl>
+              <dl class="customer-detail-item"><dt>Country of residence</dt><dd id="detail-country">—</dd></dl>
+              <dl class="customer-detail-item"><dt>Created</dt><dd id="detail-created">—</dd></dl>
+              <dl class="customer-detail-item"><dt>Last updated</dt><dd id="detail-updated">—</dd></dl>
+            </div>
+          </section>
+          <div class="content-card"><p class="eyebrow">RECORD SCOPE</p><p class="mb-0 text-secondary" style="font-size:.8rem;line-height:1.7">This record was retrieved through FinPilot's tenant-scoped customer API. The backend checks your permissions and tenant context on every request.</p></div>
+        </div>
+
+        <footer class="workspace-footer"><span>FinPilot · Customer management</span><span>Customer data is retrieved from your authenticated tenant.</span></footer>
+      </main>
+    </div>
+  </div>
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js"
+          integrity="sha384-WyOxWvTyr1QaMPfiPJSv76iReVthorl5uWlFtZPyK0IEB0hGzo9y5Bp9mYanr8Bu"
+          crossorigin="anonymous"></script>
+</body>
+</html>

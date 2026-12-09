@@ -284,6 +284,7 @@ class SecurityMonitoringMiddleware:
             (b"cache-control", b"no-store"),
             (b"pragma", b"no-cache"),
         ]
+
         if path == "/developer-portal" or path.startswith("/developer-portal/"):
             headers.append(
                 (
@@ -293,6 +294,29 @@ class SecurityMonitoringMiddleware:
                         b"img-src 'self' data:; connect-src 'self' http: https:; "
                         b"font-src 'self' data:; frame-ancestors 'none'; "
                         b"base-uri 'self'; form-action 'self'"
+                    ),
+                )
+            )
+        elif path in {
+            "/",
+            "/dashboard",
+            "/account",
+            "/customers",
+            "/verification",
+        } or path.startswith("/customers/"):
+            headers.append(
+                (
+                    b"content-security-policy",
+                    (
+                        b"default-src 'self'; "
+                        b"script-src 'self' https://cdn.jsdelivr.net; "
+                        b"style-src 'self' https://cdn.jsdelivr.net; "
+                        b"img-src 'self' data:; "
+                        b"connect-src 'self'; "
+                        b"font-src 'self' data: https://cdn.jsdelivr.net; "
+                        b"frame-ancestors 'none'; "
+                        b"base-uri 'self'; "
+                        b"form-action 'self'"
                     ),
                 )
             )

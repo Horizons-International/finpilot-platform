@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101b33">
+  <title>Verification | FinPilot</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="/static/css/app.css" rel="stylesheet">
+  <link href="/static/css/verification.css" rel="stylesheet">
+</head>
+<body class="vfy-body">
+  <div class="vfy-shell">
+    <aside class="vfy-sidebar" aria-label="Main navigation">
+      <a class="vfy-brand" href="/dashboard"><span class="vfy-brand-mark">F</span><span>FinPilot</span></a>
+      <div class="vfy-nav-label">WORKSPACE</div>
+      <nav class="vfy-nav">
+        <a href="/dashboard"> <span class="vfy-nav-icon">▦</span> Dashboard</a>
+        <a href="/customers"><span class="vfy-nav-icon">♙</span> Customers</a>
+        <a class="active" href="/verification" aria-current="page"><span class="vfy-nav-icon">✓</span> Verification</a>
+        <a href="/account"><span class="vfy-nav-icon">◎</span> My Account</a>
+      </nav>
+      <div class="vfy-sidebar-bottom">
+        <div class="vfy-sidebar-caption">CUSTOMER OPERATIONS</div>
+        <div class="vfy-sidebar-note">Review identity checks, assign cases and record verification decisions.</div>
+        <a class="vfy-doc-link" href="/docs" target="_blank" rel="noopener">API documentation ↗</a>
+      </div>
+    </aside>
+
+    <main class="vfy-main">
+      <header class="vfy-topbar">
+        <div>
+          <div class="vfy-eyebrow">CUSTOMER OPERATIONS</div>
+          <h1>Customer verification</h1>
+          <p class="vfy-subtitle">Manage verification cases, reviewer assignments and decisions.</p>
+        </div>
+        <div class="vfy-user-chip" id="current-user-chip" aria-live="polite">
+          <span class="vfy-avatar" id="current-user-avatar">FP</span>
+          <span><strong id="current-user-name">Loading account…</strong><small id="current-user-role">Checking session</small></span>
+        </div>
+      </header>
+
+      <div id="page-alert" class="alert d-none" role="alert" aria-live="polite"></div>
+
+      <section class="vfy-stat-grid" aria-label="Verification queue summary">
+        <article class="vfy-stat-card"><span>Cases in my queue</span><strong id="stat-my-queue">—</strong><small>Assigned to your account</small></article>
+        <article class="vfy-stat-card"><span>Pending</span><strong id="stat-pending">—</strong><small>Awaiting reviewer action</small></article>
+        <article class="vfy-stat-card"><span>Under review</span><strong id="stat-under-review">—</strong><small>Currently being assessed</small></article>
+        <article class="vfy-stat-card"><span>Completed</span><strong id="stat-completed">—</strong><small>Approved or rejected</small></article>
+      </section>
+
+      <div class="vfy-tabbar" role="tablist" aria-label="Verification workspaces">
+        <button class="vfy-tab active" type="button" role="tab" aria-selected="true" data-tab="queue">Assignment queue</button>
+        <button class="vfy-tab" type="button" role="tab" aria-selected="false" data-tab="customer">Customer cases</button>
+      </div>
+
+      <section class="vfy-panel" id="queue-panel" role="tabpanel">
+        <div class="vfy-panel-heading">
+          <div><h2 id="queue-title">Assigned to me</h2><p id="queue-description">Cases assigned to your reviewer account.</p></div>
+          <button class="btn btn-outline-secondary btn-sm" type="button" id="refresh-queue">Refresh queue</button>
+        </div>
+        <div class="vfy-table-wrap">
+          <table class="table vfy-table align-middle mb-0">
+            <thead><tr><th>Case</th><th>Customer</th><th>Type</th><th>Status</th><th>Assigned reviewer</th><th></th></tr></thead>
+            <tbody id="queue-rows"><tr><td colspan="6" class="vfy-empty">Loading verification queue…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="vfy-panel-foot" id="queue-foot"></div>
+      </section>
+
+      <section class="vfy-panel d-none" id="customer-panel" role="tabpanel">
+        <div class="vfy-panel-heading">
+          <div><h2>Find a customer</h2><p>Search for a customer to view or create verification cases.</p></div>
+        </div>
+        <div id="customer-search-block">
+        <form id="customer-search-form" class="vfy-search-form">
+          <label class="visually-hidden" for="customer-search">Customer name, email or phone</label>
+          <input class="form-control" id="customer-search" name="q" type="search" minlength="2" placeholder="Search by name, email or phone number" autocomplete="off">
+          <button class="btn btn-primary" type="submit">Search customers</button>
+        </form>
+        <div id="customer-search-results" class="vfy-search-results" aria-live="polite"></div>
+        </div>
+
+        <div id="selected-customer" class="vfy-selected-customer d-none">
+          <div><span class="vfy-eyebrow">SELECTED CUSTOMER</span><h3 id="selected-customer-name">—</h3><p id="selected-customer-meta">—</p></div>
+          <button class="btn btn-outline-secondary btn-sm" type="button" id="clear-customer">Change customer</button>
+        </div>
+
+        <div id="customer-case-workspace" class="d-none">
+          <div class="vfy-create-card" id="create-case-card">
+            <div><h3>Start a verification</h3><p>Choose a verification type. You can create a draft or initiate it as pending.</p></div>
+            <form id="create-case-form" class="vfy-create-form">
+              <label for="verification-type" class="form-label">Verification type</label>
+              <select class="form-select" id="verification-type" required>
+                <option value="IDENTITY">Identity</option>
+                <option value="ADDRESS">Address</option>
+                <option value="BUSINESS">Business</option>
+              </select>
+              <div class="d-flex flex-wrap gap-2 mt-3">
+                <button class="btn btn-outline-primary" type="button" id="create-draft-case">Create draft</button>
+                <button class="btn btn-primary" type="submit">Initiate as pending</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="vfy-panel-heading vfy-case-heading">
+            <div><h2>Verification cases</h2><p>Cases linked to the selected customer.</p></div>
+            <button class="btn btn-outline-secondary btn-sm" type="button" id="refresh-cases">Refresh</button>
+          </div>
+          <div class="vfy-table-wrap">
+            <table class="table vfy-table align-middle mb-0">
+              <thead><tr><th>Case ID</th><th>Type</th><th>Status</th><th>Assigned reviewer</th><th>Created</th><th></th></tr></thead>
+              <tbody id="customer-case-rows"><tr><td colspan="6" class="vfy-empty">Select a customer to load cases.</td></tr></tbody>
+            </table>
+          </div>
+
+          <div id="case-detail" class="vfy-case-detail d-none">
+            <div class="vfy-detail-heading"><div><span class="vfy-eyebrow">CASE DETAILS</span><h3 id="detail-case-title">Verification case</h3><p id="detail-case-subtitle">—</p></div><button class="btn btn-sm btn-outline-secondary" id="close-case-detail" type="button">Close</button></div>
+            <div id="detail-case-summary" class="vfy-detail-summary"></div>
+            <div id="manager-actions" class="vfy-action-section d-none">
+              <h4>Case management</h4>
+              <div class="d-flex flex-wrap gap-2 align-items-end">
+                <div class="vfy-grow"><label class="form-label" for="reviewer-select">Assign to reviewer</label><select id="reviewer-select" class="form-select"><option value="">Choose a reviewer</option></select><small id="reviewer-help" class="form-text">Only active reviewer accounts in this tenant can be assigned.</small></div>
+                <div class="vfy-grow d-none" id="reviewer-manual-wrap"><label class="form-label" for="reviewer-id-manual">Reviewer user ID</label><input class="form-control" id="reviewer-id-manual" placeholder="Paste reviewer UUID"></div>
+                <button class="btn btn-primary" type="button" id="assign-case">Assign case</button>
+                <button class="btn btn-outline-primary d-none" type="button" id="move-to-pending">Move draft to pending</button>
+                <button class="btn btn-outline-secondary" type="button" id="show-assignment-history">Assignment history</button>
+              </div>
+              <div id="assignment-history" class="vfy-history d-none"></div>
+            </div>
+            <div id="reviewer-actions" class="vfy-action-section d-none">
+              <h4>Reviewer actions</h4>
+              <p id="reviewer-action-guidance" class="vfy-help-text"></p>
+              <button class="btn btn-primary d-none" id="start-review" type="button">Start review</button>
+              <form id="submit-review-form" class="d-none">
+                <div class="row g-3">
+                  <div class="col-md-5"><label class="form-label" for="review-decision">Decision</label><select id="review-decision" class="form-select" required><option value="APPROVE">Approve</option><option value="REJECT">Reject</option><option value="REQUEST_MORE_INFORMATION">Request more information</option></select></div>
+                  <div class="col-12"><label class="form-label" for="review-notes">Review notes <span class="text-muted">(optional, up to 2,000 characters)</span></label><textarea id="review-notes" class="form-control" rows="3" maxlength="2000" placeholder="Summarize the evidence and rationale for this decision."></textarea></div>
+                </div>
+                <button class="btn btn-primary mt-3" type="submit">Submit review decision</button>
+              </form>
+            </div>
+            <div id="case-action-message" class="small mt-3" aria-live="polite"></div>
+          </div>
+        </div>
+      </section>
+
+      <footer class="vfy-footer">FinPilot · Verification operations <span>All actions are validated by the API and recorded by the backend.</span></footer>
+    </main>
+  </div>
+  <script src="/static/js/verification.js" defer></script>
+</body>
+</html>

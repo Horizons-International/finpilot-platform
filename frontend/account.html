@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10243a">
+  <title>My Account | FinPilot</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css"
+        rel="stylesheet"
+        integrity="sha384-yEPZ7jP9S0QKiUQ0m3jjsO4ProIW7wvR9gXkI7JOGa2XVsw53Yke2bsdkBbjmmiX"
+        crossorigin="anonymous">
+  <link href="/static/css/app.css" rel="stylesheet">
+  <script src="/static/js/api.js" defer></script>
+  <script src="/static/js/auth.js" defer></script>
+  <script src="/static/js/account.js" defer></script>
+</head>
+<body class="app-page">
+  <div class="app-shell">
+    <aside class="app-sidebar d-none d-lg-flex">
+      <a class="brand brand-sidebar" href="/dashboard"><span class="brand-symbol">F</span><span>FinPilot</span></a>
+      <div class="sidebar-label">WORKSPACE</div>
+      <nav class="sidebar-nav" aria-label="Main navigation">
+        <a class="sidebar-link" href="/dashboard"><span class="nav-glyph">⌂</span><span>Overview</span></a>
+        <a class="sidebar-link" href="/customers"><span class="nav-glyph">▤</span><span>Customers</span></a>
+        <span class="sidebar-link disabled" aria-disabled="true"><span class="nav-glyph">✓</span><span>Verification</span><span class="nav-next">Coming soon</span></span>
+        <span class="sidebar-link disabled" aria-disabled="true"><span class="nav-glyph">◈</span><span>Compliance</span><span class="nav-next">Coming soon</span></span>
+        <span class="sidebar-link disabled" aria-disabled="true"><span class="nav-glyph">▧</span><span>Documents</span><span class="nav-next">Coming soon</span></span>
+      </nav>
+      <div class="sidebar-label sidebar-label-spaced">OPERATIONS</div>
+      <nav class="sidebar-nav" aria-label="Operations navigation">
+        <span class="sidebar-link disabled" aria-disabled="true"><span class="nav-glyph">☷</span><span>Tasks</span><span class="nav-next">Coming soon</span></span>
+        <span class="sidebar-link disabled" aria-disabled="true"><span class="nav-glyph">▥</span><span>Reports</span><span class="nav-next">Coming soon</span></span>
+      </nav>
+      <div class="sidebar-label sidebar-label-spaced">ACCOUNT</div>
+      <nav class="sidebar-nav" aria-label="Account navigation">
+        <a class="sidebar-link active" href="/account" aria-current="page"><span class="nav-glyph">◉</span><span>My Account</span></a>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="sidebar-environment"><span class="status-dot"></span> API-connected frontend</div>
+        <span class="sidebar-version">FinPilot · Account</span>
+      </div>
+    </aside>
+
+    <div class="app-main">
+      <header class="app-topbar">
+        <div class="d-flex align-items-center gap-3">
+          <button class="btn btn-outline-secondary btn-sm d-lg-none" type="button"
+                  data-bs-toggle="offcanvas" data-bs-target="#mobile-navigation"
+                  aria-controls="mobile-navigation" aria-label="Open navigation">☰</button>
+          <div><div class="topbar-kicker">FINPILOT WORKSPACE</div><div class="topbar-title">My Account</div></div>
+        </div>
+        <div class="d-flex align-items-center gap-3">
+          <div class="text-end d-none d-sm-block">
+            <div id="user-name" class="user-name">Loading user…</div>
+            <div id="user-role" class="user-role">Verifying session</div>
+          </div>
+          <div id="user-avatar" class="user-avatar" aria-hidden="true">F</div>
+          <button id="logout-button" class="btn btn-outline-secondary btn-sm" type="button">Sign out</button>
+        </div>
+      </header>
+
+      <div class="offcanvas offcanvas-start mobile-navigation" tabindex="-1" id="mobile-navigation" aria-labelledby="mobile-navigation-label">
+        <div class="offcanvas-header">
+          <a class="brand" href="/dashboard"><span class="brand-symbol">F</span><span>FinPilot</span></a>
+          <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+        </div>
+        <div class="offcanvas-body">
+          <div id="mobile-navigation-label" class="sidebar-label">WORKSPACE</div>
+          <nav class="sidebar-nav" aria-label="Mobile navigation">
+            <a class="sidebar-link" href="/dashboard"><span class="nav-glyph">⌂</span><span>Overview</span></a>
+            <a class="sidebar-link" href="/customers"><span class="nav-glyph">▤</span><span>Customers</span></a>
+            <a class="sidebar-link active" href="/account" aria-current="page"><span class="nav-glyph">◉</span><span>My Account</span></a>
+          </nav>
+        </div>
+      </div>
+
+      <main class="workspace-content">
+        <div class="page-heading">
+          <div>
+            <p class="eyebrow">PERSONAL SETTINGS</p>
+            <h1>My Account</h1>
+            <p class="page-subtitle">Review the account and tenant information associated with your signed-in FinPilot session.</p>
+          </div>
+          <div class="connection-pill"><span class="status-dot"></span><span id="account-connection">Loading account…</span></div>
+        </div>
+
+        <div id="account-alert" class="alert d-none" role="alert" aria-live="polite"></div>
+
+        <section class="account-profile-hero mb-4">
+          <div class="account-profile-avatar" id="account-profile-avatar" aria-hidden="true">F</div>
+          <div class="min-w-0">
+            <span class="account-profile-kicker">SIGNED-IN USER</span>
+            <h2 id="profile-full-name">Loading profile…</h2>
+            <p id="profile-email">—</p>
+          </div>
+          <span id="profile-status" class="account-status-pill">Checking status</span>
+        </section>
+
+        <section class="row g-3">
+          <div class="col-12 col-xl-7">
+            <article class="content-card h-100">
+              <div class="card-heading-row mb-3">
+                <div><p class="eyebrow">PERSONAL INFORMATION</p><h3 class="mb-0">Profile details</h3></div>
+                <span class="subtle-label">LIVE API DATA</span>
+              </div>
+              <dl class="account-details account-details-profile mb-0">
+                <div><dt>First name</dt><dd id="profile-first-name">—</dd></div>
+                <div><dt>Last name</dt><dd id="profile-last-name">—</dd></div>
+                <div><dt>Email address</dt><dd id="profile-email-address">—</dd></div>
+                <div><dt>Phone number</dt><dd id="profile-phone">—</dd></div>
+                <div><dt>Role</dt><dd id="profile-role">—</dd></div>
+                <div><dt>Account status</dt><dd id="profile-account-status">—</dd></div>
+                <div class="account-details-full"><dt>User ID</dt><dd id="profile-id" class="account-id">—</dd></div>
+              </dl>
+            </article>
+          </div>
+          <div class="col-12 col-xl-5">
+            <article class="content-card h-100">
+              <div class="card-heading-row mb-3">
+                <div><p class="eyebrow">WORKSPACE CONTEXT</p><h3 class="mb-0">Tenant information</h3></div>
+                <span class="subtle-label">CURRENT SESSION</span>
+              </div>
+              <dl class="account-details mb-0">
+                <div><dt>Tenant code</dt><dd id="profile-tenant-code">—</dd></div>
+                <div><dt>Tenant ID</dt><dd id="profile-tenant-id" class="account-id">—</dd></div>
+              </dl>
+              <div class="account-security-note mt-3">
+                <span class="status-dot" aria-hidden="true"></span>
+                <p>Your customer and operational data is scoped by the tenant assigned to this authenticated account.</p>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <footer class="workspace-footer">
+          <span>FinPilot · Account information</span>
+          <span>Profile data is retrieved from the authenticated API.</span>
+        </footer>
+      </main>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js"
+          integrity="sha384-WyOxWvTyr1QaMPfiPJSv76iReVthorl5uWlFtZPyK0IEB0hGzo9y5Bp9mYanr8Bu"
+          crossorigin="anonymous"></script>
+</body>
+</html>

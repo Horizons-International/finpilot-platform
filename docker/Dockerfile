@@ -10,6 +10,7 @@ RUN pip install --no-cache-dir uv
 RUN uv sync --frozen --no-install-project
 
 COPY backend/ .
+COPY frontend/ /frontend/
 
 EXPOSE 8000
 
