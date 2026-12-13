@@ -11,20 +11,13 @@
   let refreshPromise = null;
 
   function getSessionValue(key) {
-    try {
-      return window.sessionStorage.getItem(key);
-    } catch (_error) {
-      return null;
-    }
+    try { return window.sessionStorage.getItem(key); } catch (_error) { return null; }
   }
 
   function setSessionValue(key, value) {
     try {
-      if (value === null || value === undefined || value === "") {
-        window.sessionStorage.removeItem(key);
-      } else {
-        window.sessionStorage.setItem(key, String(value));
-      }
+      if (value === null || value === undefined || value === "") window.sessionStorage.removeItem(key);
+      else window.sessionStorage.setItem(key, String(value));
     } catch (_error) {
       throw new Error("This browser session does not allow session storage. Enable it to sign in.");
     }
@@ -61,9 +54,9 @@
   }
 
   async function readJson(response) {
-    const text = await response.text();
-    if (!text) return null;
-    try { return JSON.parse(text); } catch (_error) { return { message: text.slice(0, 300) }; }
+    const body = await response.text();
+    if (!body) return null;
+    try { return JSON.parse(body); } catch (_error) { return { message: body.slice(0, 300) }; }
   }
 
   function getErrorMessage(payload, fallback) {
@@ -72,14 +65,12 @@
       ? payload.message
       : (typeof payload.detail === "string" ? payload.detail : fallback);
     if (Array.isArray(payload.errors) && payload.errors.length) {
-      const details = payload.errors
-        .map(function (item) {
-          if (!item || typeof item !== "object") return "";
-          const message = typeof item.message === "string" ? item.message : "";
-          const field = typeof item.field === "string" ? item.field : "";
-          return field ? field + ": " + message : message;
-        })
-        .filter(Boolean);
+      const details = payload.errors.map(function (item) {
+        if (!item || typeof item !== "object") return "";
+        const message = typeof item.message === "string" ? item.message : "";
+        const field = typeof item.field === "string" ? item.field : "";
+        return field ? field + ": " + message : message;
+      }).filter(Boolean);
       if (details.length) return base + " " + details.join("; ");
     }
     return base;
@@ -109,16 +100,33 @@
         refreshPromise = null;
       }
     })();
-
     return refreshPromise;
+  }
+
+  function requestHeaders(settings, accept) {
+    const headers = new Headers(settings.headers || {});
+    headers.set("Accept", accept || "application/json");
+    if (settings.auth && session.getAccessToken()) {
+      headers.set("Authorization", "Bearer " + session.getAccessToken());
+    }
+    return headers;
+  }
+
+  async function handleUnauthorized(response, path, settings) {
+    if (response.status !== 401 || !settings.auth || !settings.retryAuth || path === "/api/v1/auth/refresh") {
+      return false;
+    }
+    const refreshed = await refreshAccessToken();
+    if (refreshed) return true;
+    session.clear();
+    window.dispatchEvent(new CustomEvent("finpilot:session-expired"));
+    return false;
   }
 
   async function request(path, options) {
     const settings = Object.assign({ method: "GET", auth: true, retryAuth: true }, options || {});
     const method = String(settings.method || "GET").toUpperCase();
-    const headers = new Headers(settings.headers || {});
-    headers.set("Accept", "application/json");
-
+    const headers = requestHeaders(settings, "application/json");
     let body = settings.body;
     const isFormData = typeof FormData !== "undefined" && body instanceof FormData;
     if (body !== undefined && body !== null && !isFormData && typeof body !== "string") {
@@ -126,39 +134,48 @@
       body = JSON.stringify(body);
     }
 
-    if (settings.auth && session.getAccessToken()) {
-      headers.set("Authorization", "Bearer " + session.getAccessToken());
-    }
-
-    const response = await fetch(API_BASE_URL + path, {
+    let response = await fetch(API_BASE_URL + path, {
       method: method,
       headers: headers,
       body: body,
       credentials: "same-origin",
       cache: "no-store",
     });
-
-    if (response.status === 401 && settings.auth && settings.retryAuth && path !== "/api/v1/auth/refresh") {
-      const refreshed = await refreshAccessToken();
-      if (refreshed) {
-        return request(path, Object.assign({}, settings, { retryAuth: false }));
-      }
-      session.clear();
-      window.dispatchEvent(new CustomEvent("finpilot:session-expired"));
+    if (await handleUnauthorized(response, path, settings)) {
+      return request(path, Object.assign({}, settings, { retryAuth: false }));
     }
 
     const payload = await readJson(response);
-    if (!response.ok) {
-      throw new ApiError(getErrorMessage(payload, "The request could not be completed."), response.status, payload);
-    }
-    if (payload && payload.success === false) {
-      throw new ApiError(getErrorMessage(payload, "The request could not be completed."), response.status, payload);
-    }
+    if (!response.ok) throw new ApiError(getErrorMessage(payload, "The request could not be completed."), response.status, payload);
+    if (payload && payload.success === false) throw new ApiError(getErrorMessage(payload, "The request could not be completed."), response.status, payload);
     return payload && Object.prototype.hasOwnProperty.call(payload, "data") ? payload.data : payload;
+  }
+
+  async function requestBlob(path, options) {
+    const settings = Object.assign({ method: "GET", auth: true, retryAuth: true }, options || {});
+    const headers = requestHeaders(settings, "application/pdf, image/png, image/jpeg, */*");
+    let response = await fetch(API_BASE_URL + path, {
+      method: String(settings.method || "GET").toUpperCase(),
+      headers: headers,
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+    if (await handleUnauthorized(response, path, settings)) {
+      return requestBlob(path, Object.assign({}, settings, { retryAuth: false }));
+    }
+    if (!response.ok) {
+      const payload = await readJson(response);
+      throw new ApiError(getErrorMessage(payload, "The document preview could not be loaded."), response.status, payload);
+    }
+    return {
+      blob: await response.blob(),
+      contentType: response.headers.get("content-type") || "application/octet-stream",
+    };
   }
 
   window.FinPilotApi = Object.freeze({
     request: request,
+    requestBlob: requestBlob,
     session: session,
     ApiError: ApiError,
   });

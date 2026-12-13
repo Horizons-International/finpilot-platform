@@ -1,12 +1,10 @@
 from datetime import date, datetime
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.utils.enums import (
-    ExtractionReviewStatus,
-    ExtractionStatus,
-)
+from app.utils.enums import ExtractionReviewStatus, ExtractionStatus
 
 
 class DocumentExtractionResponse(BaseModel):
@@ -30,6 +28,10 @@ class DocumentExtractionResponse(BaseModel):
     document_number: str | None
     expiry_date: date | None
     address: str | None
+
+    detected_document_type: str | None = None
+    additional_fields: dict[str, Any] = Field(default_factory=dict)
+    validation_warnings: list[str] = Field(default_factory=list)
 
     error_message: str | None
 

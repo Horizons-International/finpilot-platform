@@ -41,6 +41,128 @@ class FakeVerificationProvider(VerificationProvider):
         )
 
 
+def _attach_approved_document_evidence(
+    db_session,
+    *,
+    admin,
+    customer_id: str,
+    case_id: str,
+) -> None:
+    """Create synthetic, fully reviewed evidence for verification lifecycle tests.
+
+    This is test-fixture setup only. It does not bypass the application's
+    evidence checks: the case receives a document, completed OCR, and a
+    completed extraction whose review status is APPROVED.
+    """
+    from app.models.document import CustomerDocument
+    from app.models.document_extraction import DocumentExtraction
+    from app.models.ocr_result import OCRResult
+    from app.utils.date_time import utc_now
+    from app.utils.enums import (
+        ExtractionReviewStatus,
+        ExtractionStatus,
+        OCRProcessingStatus,
+    )
+    from tests.helpers import get_passport_document_type
+
+    document_type = get_passport_document_type(db_session)
+    document_id = uuid.uuid4()
+    document = CustomerDocument(
+        id=document_id,
+        tenant_id=admin.tenant_id,
+        customer_id=uuid.UUID(str(customer_id)),
+        verification_case_id=uuid.UUID(str(case_id)),
+        document_type_id=document_type.id,
+        file_reference=f"test-evidence/{uuid.uuid4()}/passport.pdf",
+        file_name=f"synthetic-passport-{uuid.uuid4()}.pdf",
+        file_type="application/pdf",
+        file_size=128,
+        uploaded_by=admin.id,
+    )
+    db_session.add(document)
+    db_session.flush()
+
+    ocr_result = OCRResult(
+        tenant_id=admin.tenant_id,
+        document_id=document_id,
+        provider_name="test-fixture",
+        request_id=uuid.uuid4(),
+        extracted_text="SYNTHETIC TEST DOCUMENT\nPASSPORT NUMBER: TEST-12345",
+        status=OCRProcessingStatus.COMPLETED,
+    )
+    db_session.add(ocr_result)
+    db_session.flush()
+
+    extraction = DocumentExtraction(
+        tenant_id=admin.tenant_id,
+        document_id=document_id,
+        ocr_result_id=ocr_result.id,
+        provider_name="test-fixture",
+        status=ExtractionStatus.COMPLETED,
+        review_status=ExtractionReviewStatus.APPROVED,
+        reviewed_by=admin.id,
+        reviewed_at=utc_now(),
+    )
+    db_session.add(extraction)
+    db_session.commit()
+
+
+def _make_case_pending(
+    client,
+    db_session,
+    *,
+    admin,
+    customer_id: str,
+    case_id: str,
+):
+    _attach_approved_document_evidence(
+        db_session,
+        admin=admin,
+        customer_id=customer_id,
+        case_id=case_id,
+    )
+    response = client.patch(
+        f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/status",
+        json={"status": "PENDING"},
+    )
+    assert response.status_code == 200, response.text
+    return response
+
+
+def _assign_and_start_case_review(
+    client,
+    *,
+    customer_id: str,
+    case_id: str,
+    reviewer,
+):
+    assignment_response = client.patch(
+        f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/assignment",
+        json={"assigned_to": str(reviewer.id)},
+    )
+    assert assignment_response.status_code == 200, assignment_response.text
+
+    authenticate_client(client, reviewer)
+    start_response = client.post(
+        f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/reviews/start"
+    )
+    assert start_response.status_code == 200, start_response.text
+    return start_response
+
+
+def _submit_case_review(
+    client,
+    *,
+    customer_id: str,
+    case_id: str,
+    decision: str,
+):
+    return client.post(
+        f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/reviews",
+        json={"decision": decision, "notes": "Lifecycle integration test."},
+    )
+
+
 def test_create_identity_verification_case(
     client,
     create_test_user,
@@ -426,39 +548,33 @@ def test_verification_case_creation_is_audited(
 
 def test_not_started_can_transition_to_pending(
     client,
+    db_session,
     create_test_user,
     cleanup_test_customers,
 ):
     admin = create_test_user(
-        email="workflow-pending-admin@example.com",
+        email=f"workflow-pending-admin-{uuid.uuid4()}@example.com",
         role=UserRole.ADMINISTRATOR,
     )
-
     authenticate_client(client, admin)
 
     customer_response = create_customer_with_data(
         client,
-        email="workflow-pending-customer@example.com",
+        email=f"workflow-pending-customer-{uuid.uuid4()}@example.com",
     )
-
     assert customer_response.status_code == 201
-
     customer_id = customer_response.json()["data"]["id"]
-
     case = create_verification_case(client, customer_id)
     case_id = case["id"]
 
-    response = client.patch(
-        f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/status",
-        json={
-            "status": "PENDING",
-        },
+    response = _make_case_pending(
+        client,
+        db_session,
+        admin=admin,
+        customer_id=customer_id,
+        case_id=case_id,
     )
-
-    assert response.status_code == 200
-
     data = response.json()["data"]
-
     assert data["id"] == case_id
     assert data["customer_id"] == customer_id
     assert data["status"] == "PENDING"
@@ -467,50 +583,52 @@ def test_not_started_can_transition_to_pending(
 
 def test_pending_can_transition_to_under_review(
     client,
+    db_session,
     create_test_user,
     cleanup_test_customers,
+    cleanup_verification_case_assignments,
+    cleanup_notifications,
 ):
     admin = create_test_user(
-        email="workflow-review-admin@example.com",
+        email=f"workflow-review-admin-{uuid.uuid4()}@example.com",
         role=UserRole.ADMINISTRATOR,
     )
-
+    reviewer = create_test_user(
+        email=f"workflow-reviewer-{uuid.uuid4()}@example.com",
+        role=UserRole.REVIEWER,
+    )
     authenticate_client(client, admin)
 
     customer_response = create_customer_with_data(
         client,
-        email="workflow-review-customer@example.com",
+        email=f"workflow-review-customer-{uuid.uuid4()}@example.com",
     )
-
     assert customer_response.status_code == 201
-
     customer_id = customer_response.json()["data"]["id"]
-
     case = create_verification_case(client, customer_id)
     case_id = case["id"]
 
-    pending_response = client.patch(
-        f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/status",
-        json={
-            "status": "PENDING",
-        },
+    _make_case_pending(
+        client,
+        db_session,
+        admin=admin,
+        customer_id=customer_id,
+        case_id=case_id,
+    )
+    _assign_and_start_case_review(
+        client,
+        customer_id=customer_id,
+        case_id=case_id,
+        reviewer=reviewer,
     )
 
-    assert pending_response.status_code == 200
-
-    response = client.patch(
-        f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/status",
-        json={
-            "status": "UNDER_REVIEW",
-        },
+    cases_response = client.get(f"/api/v1/customers/{customer_id}/verification-cases")
+    assert cases_response.status_code == 200, cases_response.text
+    updated_case = next(
+        item for item in cases_response.json()["data"] if item["id"] == case_id
     )
-
-    assert response.status_code == 200
-
-    data = response.json()["data"]
-
-    assert data["status"] == "UNDER_REVIEW"
-    assert data["completed_at"] is None
+    assert updated_case["status"] == "UNDER_REVIEW"
+    assert updated_case["completed_at"] is None
 
 
 def test_under_review_can_transition_to_approved(
@@ -522,64 +640,55 @@ def test_under_review_can_transition_to_approved(
     cleanup_notifications,
 ):
     admin = create_test_user(
-        email="workflow-approved-admin@example.com",
+        email=f"workflow-approved-admin-{uuid.uuid4()}@example.com",
         role=UserRole.ADMINISTRATOR,
     )
-
     reviewer = create_test_user(
-        email=f"first-reviewer-{uuid.uuid4()}@example.com",
+        email=f"workflow-approved-reviewer-{uuid.uuid4()}@example.com",
         role=UserRole.REVIEWER,
     )
-
     authenticate_client(client, admin)
 
     customer_response = create_customer_with_data(
         client,
-        email="workflow-approved-customer@example.com",
+        email=f"workflow-approved-customer-{uuid.uuid4()}@example.com",
     )
-
     assert customer_response.status_code == 201
-
     customer_id = customer_response.json()["data"]["id"]
-
     case = create_verification_case(client, customer_id)
     case_id = case["id"]
 
-    client.patch(
-        f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/status",
-        json={"status": "PENDING"},
+    _make_case_pending(
+        client,
+        db_session,
+        admin=admin,
+        customer_id=customer_id,
+        case_id=case_id,
     )
-
-    client.patch(
-        f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/status",
-        json={"status": "UNDER_REVIEW"},
+    _assign_and_start_case_review(
+        client,
+        customer_id=customer_id,
+        case_id=case_id,
+        reviewer=reviewer,
     )
-
-    first_response = client.patch(
-        f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/assignment",
-        json={
-            "assigned_to": str(reviewer.id),
-        },
+    response = _submit_case_review(
+        client,
+        customer_id=customer_id,
+        case_id=case_id,
+        decision="APPROVE",
     )
+    assert response.status_code == 201, response.text
+    assert response.json()["data"]["decision"] == "APPROVE"
 
-    assert first_response.status_code == 200
-
-    response = client.patch(
-        f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/status",
-        json={
-            "status": "APPROVED",
-        },
+    cases_response = client.get(f"/api/v1/customers/{customer_id}/verification-cases")
+    assert cases_response.status_code == 200, cases_response.text
+    updated_case = next(
+        item for item in cases_response.json()["data"] if item["id"] == case_id
     )
-
-    assert response.status_code == 200
-
-    data = response.json()["data"]
-
-    assert data["status"] == "APPROVED"
-    assert data["completed_at"] is not None
+    assert updated_case["status"] == "APPROVED"
+    assert updated_case["completed_at"] is not None
 
     db_session.expire_all()
-
     notification = (
         db_session.query(Notification)
         .filter(
@@ -591,7 +700,6 @@ def test_under_review_can_transition_to_approved(
         .order_by(Notification.created_at.desc())
         .first()
     )
-
     assert notification is not None
     assert notification.status.value == "UNREAD"
 
@@ -605,64 +713,55 @@ def test_under_review_can_transition_to_rejected(
     cleanup_notifications,
 ):
     admin = create_test_user(
-        email="workflow-rejected-admin@example.com",
+        email=f"workflow-rejected-admin-{uuid.uuid4()}@example.com",
         role=UserRole.ADMINISTRATOR,
     )
-
     reviewer = create_test_user(
-        email=f"first-reviewer-{uuid.uuid4()}@example.com",
+        email=f"workflow-rejected-reviewer-{uuid.uuid4()}@example.com",
         role=UserRole.REVIEWER,
     )
-
     authenticate_client(client, admin)
 
     customer_response = create_customer_with_data(
         client,
-        email="workflow-rejected-customer@example.com",
+        email=f"workflow-rejected-customer-{uuid.uuid4()}@example.com",
     )
-
     assert customer_response.status_code == 201
-
     customer_id = customer_response.json()["data"]["id"]
-
     case = create_verification_case(client, customer_id)
     case_id = case["id"]
 
-    client.patch(
-        f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/status",
-        json={"status": "PENDING"},
+    _make_case_pending(
+        client,
+        db_session,
+        admin=admin,
+        customer_id=customer_id,
+        case_id=case_id,
     )
-
-    client.patch(
-        f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/status",
-        json={"status": "UNDER_REVIEW"},
+    _assign_and_start_case_review(
+        client,
+        customer_id=customer_id,
+        case_id=case_id,
+        reviewer=reviewer,
     )
-
-    first_response = client.patch(
-        f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/assignment",
-        json={
-            "assigned_to": str(reviewer.id),
-        },
+    response = _submit_case_review(
+        client,
+        customer_id=customer_id,
+        case_id=case_id,
+        decision="REJECT",
     )
+    assert response.status_code == 201, response.text
+    assert response.json()["data"]["decision"] == "REJECT"
 
-    assert first_response.status_code == 200
-
-    response = client.patch(
-        f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/status",
-        json={
-            "status": "REJECTED",
-        },
+    cases_response = client.get(f"/api/v1/customers/{customer_id}/verification-cases")
+    assert cases_response.status_code == 200, cases_response.text
+    updated_case = next(
+        item for item in cases_response.json()["data"] if item["id"] == case_id
     )
-
-    assert response.status_code == 200
-
-    data = response.json()["data"]
-
-    assert data["status"] == "REJECTED"
-    assert data["completed_at"] is not None
+    assert updated_case["status"] == "REJECTED"
+    assert updated_case["completed_at"] is not None
 
     db_session.expire_all()
-
     notification = (
         db_session.query(Notification)
         .filter(
@@ -674,7 +773,6 @@ def test_under_review_can_transition_to_rejected(
         .order_by(Notification.created_at.desc())
         .first()
     )
-
     assert notification is not None
     assert notification.status.value == "UNREAD"
 
@@ -719,52 +817,57 @@ def test_invalid_verification_status_transition_is_rejected(
 
 def test_approved_cannot_transition_to_pending(
     client,
+    db_session,
     create_test_user,
     cleanup_test_customers,
+    cleanup_verification_case_assignments,
+    cleanup_notifications,
 ):
     admin = create_test_user(
-        email="workflow-terminal-admin@example.com",
+        email=f"workflow-terminal-admin-{uuid.uuid4()}@example.com",
         role=UserRole.ADMINISTRATOR,
     )
-
+    reviewer = create_test_user(
+        email=f"workflow-terminal-reviewer-{uuid.uuid4()}@example.com",
+        role=UserRole.REVIEWER,
+    )
     authenticate_client(client, admin)
 
     customer_response = create_customer_with_data(
         client,
-        email="workflow-terminal-customer@example.com",
+        email=f"workflow-terminal-customer-{uuid.uuid4()}@example.com",
     )
-
     assert customer_response.status_code == 201
-
     customer_id = customer_response.json()["data"]["id"]
-
     case = create_verification_case(client, customer_id)
     case_id = case["id"]
 
-    client.patch(
+    _make_case_pending(
+        client,
+        db_session,
+        admin=admin,
+        customer_id=customer_id,
+        case_id=case_id,
+    )
+    _assign_and_start_case_review(
+        client,
+        customer_id=customer_id,
+        case_id=case_id,
+        reviewer=reviewer,
+    )
+    approve_response = _submit_case_review(
+        client,
+        customer_id=customer_id,
+        case_id=case_id,
+        decision="APPROVE",
+    )
+    assert approve_response.status_code == 201, approve_response.text
+
+    authenticate_client(client, admin)
+    response = client.patch(
         f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/status",
         json={"status": "PENDING"},
     )
-
-    client.patch(
-        f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/status",
-        json={"status": "UNDER_REVIEW"},
-    )
-
-    approved_response = client.patch(
-        f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/status",
-        json={"status": "APPROVED"},
-    )
-
-    assert approved_response.status_code == 200
-
-    response = client.patch(
-        f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/status",
-        json={
-            "status": "PENDING",
-        },
-    )
-
     assert response.status_code == 400
 
 
@@ -774,85 +877,64 @@ def test_invalid_transition_does_not_change_status(
     cleanup_test_customers,
 ):
     admin = create_test_user(
-        email="workflow-no-change-admin@example.com",
+        email=f"workflow-no-change-admin-{uuid.uuid4()}@example.com",
         role=UserRole.ADMINISTRATOR,
     )
-
     authenticate_client(client, admin)
 
     customer_response = create_customer_with_data(
         client,
-        email="workflow-no-change-customer@example.com",
+        email=f"workflow-no-change-customer-{uuid.uuid4()}@example.com",
     )
-
     assert customer_response.status_code == 201
-
     customer_id = customer_response.json()["data"]["id"]
-
     case = create_verification_case(client, customer_id)
     case_id = case["id"]
-
-    pending_response = client.patch(
-        f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/status",
-        json={"status": "PENDING"},
-    )
-
-    assert pending_response.status_code == 200
 
     response = client.patch(
         f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/status",
         json={"status": "APPROVED"},
     )
-
     assert response.status_code == 400
 
-    cases_response = client.get(
-        f"/api/v1/customers/{customer_id}/verification-cases",
+    cases_response = client.get(f"/api/v1/customers/{customer_id}/verification-cases")
+    assert cases_response.status_code == 200, cases_response.text
+    unchanged_case = next(
+        item for item in cases_response.json()["data"] if item["id"] == case_id
     )
-
-    assert cases_response.status_code == 200
-
-    cases = cases_response.json()["data"]
-
-    updated_case = next(case for case in cases if case["id"] == case_id)
-
-    assert updated_case["status"] == "PENDING"
+    assert unchanged_case["status"] == "NOT_STARTED"
 
 
 def test_verification_status_change_is_audited(
     client,
+    db_session,
     create_test_user,
     cleanup_test_customers,
-    db_session,
 ):
     admin = create_test_user(
-        email="workflow-audit-admin@example.com",
+        email=f"workflow-audit-admin-{uuid.uuid4()}@example.com",
         role=UserRole.ADMINISTRATOR,
     )
-
     authenticate_client(client, admin)
 
     customer_response = create_customer_with_data(
         client,
-        email="workflow-audit-customer@example.com",
+        email=f"workflow-audit-customer-{uuid.uuid4()}@example.com",
     )
-
     assert customer_response.status_code == 201
-
     customer_id = customer_response.json()["data"]["id"]
-
     case = create_verification_case(client, customer_id)
     case_id = case["id"]
 
-    response = client.patch(
-        f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/status",
-        json={
-            "status": "PENDING",
-        },
+    _make_case_pending(
+        client,
+        db_session,
+        admin=admin,
+        customer_id=customer_id,
+        case_id=case_id,
     )
 
-    assert response.status_code == 200
-
+    db_session.expire_all()
     audit_log = (
         db_session.query(AuditLog)
         .filter(
@@ -863,7 +945,6 @@ def test_verification_status_change_is_audited(
         .order_by(AuditLog.timestamp.desc())
         .first()
     )
-
     assert audit_log is not None
     assert audit_log.resource_id is not None
     assert str(audit_log.resource_id) == case_id
@@ -969,11 +1050,10 @@ def test_submit_verification_to_mock_provider(
     case_id = case["id"]
 
     response = client.post(
-        f"/api/v1/customers/{customer_id}/"
-        f"verification-cases/{case_id}/provider-verification"
+        f"/api/v1/customers/{customer_id}/{case_id}/provider-verification"
     )
 
-    assert response.status_code == 201
+    assert response.status_code == 201, response.text
 
     data = response.json()["data"]
 

@@ -8,9 +8,13 @@ from app.core.async_security import require_async_roles
 from app.core.database import get_async_db
 from app.core.responses import APIResponse
 from app.extraction.providers.factory import get_extraction_provider
+from app.extraction.providers.template import TemplateExtractionProvider
 from app.schemas.document_extraction import DocumentExtractionResponse
 from app.services.async_document_processing_service import (
     AsyncDocumentExtractionService,
+)
+from app.services.async_template_document_extraction_service import (
+    AsyncTemplateDocumentExtractionService,
 )
 from app.utils.enums import UserRole
 from app.utils.errors import not_found
@@ -19,9 +23,11 @@ router = APIRouter(prefix="/api/v1/documents", tags=["Document Extraction"])
 
 
 def _service(db: AsyncSession, user: dict[str, Any]) -> AsyncDocumentExtractionService:
-    return AsyncDocumentExtractionService(
-        db, get_extraction_provider(), UUID(user["tenant_id"])
-    )
+    provider = get_extraction_provider()
+    tenant_id = UUID(user["tenant_id"])
+    if isinstance(provider, TemplateExtractionProvider):
+        return AsyncTemplateDocumentExtractionService(db, provider, tenant_id)
+    return AsyncDocumentExtractionService(db, provider, tenant_id)
 
 
 @router.post(

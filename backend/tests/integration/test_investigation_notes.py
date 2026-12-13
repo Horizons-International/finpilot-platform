@@ -1,26 +1,86 @@
 import uuid
+from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
 from app.models.audit_log import AuditLog
+from app.models.document import CustomerDocument
+from app.models.document_extraction import DocumentExtraction
 from app.models.investigation_note import InvestigationNote
+from app.models.ocr_result import OCRResult
 from app.services.investigation_note_service import (
     InvestigationNoteService,
 )
 from app.utils.enums import (
     AuditEventType,
+    DocumentStatus,
+    ExtractionReviewStatus,
+    ExtractionStatus,
     InvestigationNoteType,
+    OCRProcessingStatus,
     UserRole,
 )
 from tests.helpers import (
     authenticate_client,
     create_customer_with_data,
     create_verification_case,
+    get_passport_document_type,
 )
+
+
+def seed_approved_case_evidence(db_session, manager, customer_id, case_id):
+    """Seed synthetic, already-reviewed document evidence for lifecycle tests."""
+    document_type = get_passport_document_type(db_session)
+    document = CustomerDocument(
+        tenant_id=manager.tenant_id,
+        customer_id=uuid.UUID(str(customer_id)),
+        verification_case_id=uuid.UUID(str(case_id)),
+        document_type_id=document_type.id,
+        file_reference=f"test://investigation-notes/{uuid.uuid4()}",
+        file_name="synthetic-investigation-evidence.pdf",
+        file_type="application/pdf",
+        file_size=256,
+        status=DocumentStatus.UPLOADED,
+        uploaded_by=manager.id,
+    )
+    db_session.add(document)
+    db_session.flush()
+
+    ocr_result = OCRResult(
+        tenant_id=manager.tenant_id,
+        document_id=document.id,
+        provider_name="pytest",
+        request_id=uuid.uuid4(),
+        extracted_text=(
+            "SYNTHETIC TEST DOCUMENT\n"
+            "Name: Test Customer\n"
+            "Document Number: TEST-INVESTIGATION-001"
+        ),
+        status=OCRProcessingStatus.COMPLETED,
+    )
+    db_session.add(ocr_result)
+    db_session.flush()
+
+    extraction = DocumentExtraction(
+        tenant_id=manager.tenant_id,
+        document_id=document.id,
+        ocr_result_id=ocr_result.id,
+        provider_name="pytest",
+        status=ExtractionStatus.COMPLETED,
+        review_status=ExtractionReviewStatus.APPROVED,
+        reviewed_by=manager.id,
+        reviewed_at=datetime.now(timezone.utc),
+        first_name="Test",
+        last_name="Customer",
+        document_number="TEST-INVESTIGATION-001",
+    )
+    db_session.add(extraction)
+    db_session.commit()
 
 
 def create_assigned_case(
     client,
     create_test_user,
+    db_session,
 ):
     manager = create_test_user(
         email=(f"investigation-manager-{uuid.uuid4()}@example.com"),
@@ -52,6 +112,14 @@ def create_assigned_case(
     )
 
     case_id = case["id"]
+
+    seed_approved_case_evidence(db_session, manager, customer_id, case_id)
+
+    pending_response = client.patch(
+        f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/status",
+        json={"status": "PENDING"},
+    )
+    assert pending_response.status_code == 200, pending_response.text
 
     assignment_response = client.patch(
         f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/assignment",
@@ -85,6 +153,7 @@ def test_assigned_reviewer_can_add_investigation_note(
     ) = create_assigned_case(
         client,
         create_test_user,
+        db_session,
     )
 
     response = client.post(
@@ -128,6 +197,7 @@ def test_assigned_reviewer_can_add_investigation_note(
 
 def test_reviewer_can_record_investigation_action(
     client,
+    db_session,
     create_test_user,
     cleanup_test_customers,
     cleanup_investigation_notes,
@@ -135,6 +205,7 @@ def test_reviewer_can_record_investigation_action(
     customer_id, case_id, _, _ = create_assigned_case(
         client,
         create_test_user,
+        db_session,
     )
 
     response = client.post(
@@ -157,6 +228,7 @@ def test_reviewer_can_record_investigation_action(
 
 def test_reviewer_can_add_resolution_comment(
     client,
+    db_session,
     create_test_user,
     cleanup_test_customers,
     cleanup_investigation_notes,
@@ -164,6 +236,7 @@ def test_reviewer_can_add_resolution_comment(
     customer_id, case_id, _, _ = create_assigned_case(
         client,
         create_test_user,
+        db_session,
     )
 
     response = client.post(
@@ -197,6 +270,7 @@ def test_investigation_note_can_reference_supporting_document(
     customer_id, case_id, _, reviewer = create_assigned_case(
         client,
         create_test_user,
+        db_session,
     )
 
     attachment_reference = f"file-reference-{uuid.uuid4()}"
@@ -235,6 +309,7 @@ def test_investigation_note_can_reference_supporting_document(
 
 def test_investigation_note_history_is_available(
     client,
+    db_session,
     create_test_user,
     cleanup_test_customers,
     cleanup_investigation_notes,
@@ -242,6 +317,7 @@ def test_investigation_note_history_is_available(
     customer_id, case_id, _, _ = create_assigned_case(
         client,
         create_test_user,
+        db_session,
     )
 
     first_response = client.post(
@@ -306,6 +382,7 @@ def test_investigation_note_history_is_available(
 
 def test_reviewer_cannot_add_note_to_another_reviewers_case(
     client,
+    db_session,
     create_test_user,
     cleanup_test_customers,
     cleanup_investigation_notes,
@@ -318,6 +395,7 @@ def test_reviewer_cannot_add_note_to_another_reviewers_case(
     ) = create_assigned_case(
         client,
         create_test_user,
+        db_session,
     )
 
     other_reviewer = create_test_user(
@@ -348,6 +426,7 @@ def test_reviewer_cannot_add_note_to_another_reviewers_case(
 
 def test_auditor_cannot_add_investigation_note(
     client,
+    db_session,
     create_test_user,
     cleanup_test_customers,
     cleanup_investigation_notes,
@@ -385,6 +464,14 @@ def test_auditor_cannot_add_investigation_note(
 
     case_id = case["id"]
 
+    seed_approved_case_evidence(db_session, manager, customer_id, case_id)
+
+    pending_response = client.patch(
+        f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/status",
+        json={"status": "PENDING"},
+    )
+    assert pending_response.status_code == 200, pending_response.text
+
     assignment_response = client.patch(
         f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/assignment",
         json={
@@ -414,6 +501,7 @@ def test_auditor_cannot_add_investigation_note(
 
 def test_compliance_manager_can_view_investigation_history(
     client,
+    db_session,
     create_test_user,
     cleanup_test_customers,
     cleanup_investigation_notes,
@@ -426,6 +514,7 @@ def test_compliance_manager_can_view_investigation_history(
     ) = create_assigned_case(
         client,
         create_test_user,
+        db_session,
     )
 
     authenticate_client(
@@ -479,6 +568,7 @@ def test_investigation_note_creation_is_audited(
     ) = create_assigned_case(
         client,
         create_test_user,
+        db_session,
     )
 
     response = client.post(

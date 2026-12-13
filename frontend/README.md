@@ -8,6 +8,7 @@ The browser frontend uses HTML, custom CSS, vanilla JavaScript and Bootstrap 5.3
 - `/dashboard` — authenticated workspace overview.
 - `/customers`, `/customers/new`, `/customers/{customer_id}` — customer directory, creation and detail views.
 - `/account` — current user's profile and tenant information.
+- `/verification` — verification cases, reviewer assignments, assignment history and verification decisions.
 
 ## Run locally
 

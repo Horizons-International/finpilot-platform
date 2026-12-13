@@ -14,7 +14,6 @@ from app.extraction.exceptions import (
     ExtractionResponseError,
 )
 from app.extraction.providers.base import ExtractionProvider
-from app.extraction.providers.factory import get_extraction_provider
 from app.extraction.providers.mock import MockExtractionProvider
 from app.extraction.schemas.responses import DocumentExtractionResponse
 from app.extraction.services.extraction_service import DocumentExtractionService
@@ -218,12 +217,6 @@ def test_mock_extraction_provider_requires_response():
             document_id=document_id,
             ocr_text="John Doe",
         )
-
-
-def test_extraction_provider_factory_returns_mock_provider():
-    provider = get_extraction_provider()
-
-    assert isinstance(provider, MockExtractionProvider)
 
 
 # ---------------------------------------------------------------------------

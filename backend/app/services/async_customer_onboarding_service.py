@@ -2,14 +2,32 @@
 
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.customer import Customer
-from app.models.workflow import Workflow, WorkflowExecution
-from app.schemas.workflow import WorkflowAdvanceRequest, WorkflowExecutionCreate
+from app.models.document import CustomerDocument
+from app.models.verification_case import IdentityVerificationCase
+from app.models.verification_document_type import VerificationDocumentType
+from app.models.workflow import Workflow, WorkflowExecution, WorkflowStep
+from app.schemas.customer import CustomerResponse
+from app.schemas.customer_onboarding import (
+    CustomerOnboardingIntakeChannel,
+    CustomerOnboardingProgressResponse,
+)
+from app.schemas.workflow import (
+    WorkflowAdvanceRequest,
+    WorkflowExecutionCreate,
+    WorkflowExecutionResponse,
+)
 from app.services.async_workflow_service import AsyncWorkflowService
-from app.utils.enums import UserRole, WorkflowExecutionStatus, WorkflowStatus
+from app.utils.enums import (
+    AuditEventType,
+    UserRole,
+    WorkflowExecutionStatus,
+    WorkflowStatus,
+)
 from app.utils.errors import bad_request, not_found
 
 CUSTOMER_ONBOARDING_WORKFLOW_NAME = "Customer Onboarding"
@@ -18,6 +36,19 @@ _ACTIVE_EXECUTION_STATUSES = {
     WorkflowExecutionStatus.IN_PROGRESS,
     WorkflowExecutionStatus.FAILED,
 }
+
+# Keep this aligned with the original customer-onboarding workflow migration.
+# New tenants receive the same baseline workflow, initially in DRAFT so an
+# administrator can review it before activating it through /api/v1/workflows.
+_DEFAULT_WORKFLOW_STEPS: tuple[tuple[str, UserRole], ...] = (
+    ("Create Account", UserRole.REVIEWER),
+    ("Customer Information", UserRole.REVIEWER),
+    ("Address Collection", UserRole.REVIEWER),
+    ("Document Upload", UserRole.REVIEWER),
+    ("Identity Verification", UserRole.REVIEWER),
+    ("Compliance Review", UserRole.COMPLIANCE_OFFICER),
+    ("Approved", UserRole.COMPLIANCE_OFFICER),
+)
 
 
 class AsyncCustomerOnboardingService:
@@ -41,18 +72,129 @@ class AsyncCustomerOnboardingService:
             raise not_found("Customer")
         return customer
 
-    async def _workflow(self) -> Workflow:
-        workflow = await self.db.scalar(
+    async def _find_workflow(self) -> Workflow | None:
+        return await self.db.scalar(
             select(Workflow).where(
                 Workflow.tenant_id == self.tenant_id,
                 Workflow.name == CUSTOMER_ONBOARDING_WORKFLOW_NAME,
             )
         )
+
+    async def _workflow(self) -> Workflow:
+        workflow = await self._find_workflow()
         if workflow is None:
             raise not_found("Customer onboarding workflow")
         if workflow.status != WorkflowStatus.ACTIVE:
-            raise bad_request("Customer onboarding workflow is not active.")
+            raise bad_request(
+                "Customer onboarding workflow is not active. "
+                "An administrator must activate it before onboarding can start."
+            )
         return workflow
+
+    async def ensure_default_workflow(
+        self,
+        *,
+        user_id: UUID,
+        email: str,
+        ip_address: str | None = None,
+        user_agent: str | None = None,
+    ) -> Workflow:
+        """Create the standard workflow for this tenant if it does not exist.
+
+        The operation is idempotent. A newly created workflow is left in DRAFT
+        so an administrator can review or customize its steps before activation.
+        Existing active workflows are returned unchanged.
+        """
+        workflow = await self._find_workflow()
+        created = workflow is None
+
+        if workflow is None:
+            workflow = Workflow(
+                tenant_id=self.tenant_id,
+                name=CUSTOMER_ONBOARDING_WORKFLOW_NAME,
+                description=(
+                    "Standard customer onboarding from account creation "
+                    "through document collection, verification and approval."
+                ),
+                status=WorkflowStatus.DRAFT,
+            )
+            self.db.add(workflow)
+            await self.db.flush()
+
+        steps_result = await self.db.scalars(
+            select(WorkflowStep)
+            .where(
+                WorkflowStep.tenant_id == self.tenant_id,
+                WorkflowStep.workflow_id == workflow.id,
+            )
+            .order_by(WorkflowStep.order_number.asc())
+        )
+        existing_steps = list(steps_result.all())
+
+        if not existing_steps:
+            if workflow.status == WorkflowStatus.ACTIVE:
+                raise bad_request(
+                    "The customer onboarding workflow is active but has no steps. "
+                    "Deactivate it before repairing the workflow definition."
+                )
+            has_executions = await self.db.scalar(
+                select(WorkflowExecution.id)
+                .where(
+                    WorkflowExecution.tenant_id == self.tenant_id,
+                    WorkflowExecution.workflow_id == workflow.id,
+                )
+                .limit(1)
+            )
+            if has_executions is not None:
+                raise bad_request(
+                    "The customer onboarding workflow has execution history but "
+                    "no workflow steps. It must be repaired by an administrator."
+                )
+            self.db.add_all(
+                [
+                    WorkflowStep(
+                        tenant_id=self.tenant_id,
+                        workflow_id=workflow.id,
+                        name=name,
+                        order_number=index,
+                        assigned_role=role.value,
+                    )
+                    for index, (name, role) in enumerate(
+                        _DEFAULT_WORKFLOW_STEPS, start=1
+                    )
+                ]
+            )
+
+        if created:
+            await self.workflow_service.audit.log_event(
+                event_type=AuditEventType.WORKFLOW_CREATED,
+                user_id=user_id,
+                email=email,
+                ip_address=ip_address,
+                user_agent=user_agent,
+                resource_type="workflow",
+                resource_id=workflow.id,
+            )
+
+        try:
+            await self.db.commit()
+        except IntegrityError:
+            # A second administrator may initialize the same tenant's workflow
+            # concurrently. Roll back and return the winner's committed record.
+            await self.db.rollback()
+            workflow = await self._find_workflow()
+            if workflow is None:
+                raise
+            steps_result = await self.db.scalars(
+                select(WorkflowStep).where(
+                    WorkflowStep.tenant_id == self.tenant_id,
+                    WorkflowStep.workflow_id == workflow.id,
+                )
+            )
+            if not list(steps_result.all()):
+                raise
+
+        return await self.workflow_service.get_workflow(workflow.id)
 
     async def _execution(
         self, customer_id: UUID, *, active_only: bool
@@ -78,6 +220,9 @@ class AsyncCustomerOnboardingService:
         user_id: UUID,
         email: str,
         actor_role: UserRole,
+        intake_channel: CustomerOnboardingIntakeChannel = (
+            CustomerOnboardingIntakeChannel.STAFF_ASSISTED
+        ),
         ip_address: str | None = None,
         user_agent: str | None = None,
     ) -> WorkflowExecution:
@@ -99,6 +244,7 @@ class AsyncCustomerOnboardingService:
                 context={
                     "customer_id": str(customer_id),
                     "workflow": CUSTOMER_ONBOARDING_WORKFLOW_NAME,
+                    "intake_channel": intake_channel.value,
                 },
             ),
             user_id=user_id,
@@ -114,6 +260,101 @@ class AsyncCustomerOnboardingService:
         if execution is None:
             raise not_found("Customer onboarding process")
         return await self.workflow_service.get_execution(execution.id)
+
+    async def get_progress(
+        self, *, customer_id: UUID
+    ) -> CustomerOnboardingProgressResponse:
+        customer = await self._require_customer(customer_id)
+        workflow = await self._find_workflow()
+        execution: WorkflowExecution | None = None
+
+        if workflow is not None:
+            execution = await self.db.scalar(
+                select(WorkflowExecution)
+                .where(
+                    WorkflowExecution.tenant_id == self.tenant_id,
+                    WorkflowExecution.workflow_id == workflow.id,
+                    WorkflowExecution.entity_type == CUSTOMER_ONBOARDING_ENTITY_TYPE,
+                    WorkflowExecution.entity_id == customer_id,
+                )
+                .order_by(WorkflowExecution.created_at.desc())
+            )
+            if execution is not None:
+                execution = await self.workflow_service.get_execution(execution.id)
+
+        document_status_rows = await self.db.execute(
+            select(CustomerDocument.status, func.count(CustomerDocument.id))
+            .where(
+                CustomerDocument.tenant_id == self.tenant_id,
+                CustomerDocument.customer_id == customer_id,
+            )
+            .group_by(CustomerDocument.status)
+        )
+        document_status_counts = {
+            status.value: int(count) for status, count in document_status_rows.all()
+        }
+
+        document_category_rows = await self.db.execute(
+            select(
+                VerificationDocumentType.category,
+                func.count(CustomerDocument.id),
+            )
+            .join(
+                VerificationDocumentType,
+                VerificationDocumentType.id == CustomerDocument.document_type_id,
+            )
+            .where(
+                CustomerDocument.tenant_id == self.tenant_id,
+                CustomerDocument.customer_id == customer_id,
+            )
+            .group_by(VerificationDocumentType.category)
+        )
+        document_category_counts = {
+            category.value: int(count)
+            for category, count in document_category_rows.all()
+        }
+
+        verification_status_rows = await self.db.execute(
+            select(
+                IdentityVerificationCase.status,
+                func.count(IdentityVerificationCase.id),
+            )
+            .where(
+                IdentityVerificationCase.tenant_id == self.tenant_id,
+                IdentityVerificationCase.customer_id == customer_id,
+            )
+            .group_by(IdentityVerificationCase.status)
+        )
+        verification_status_counts = {
+            status.value: int(count) for status, count in verification_status_rows.all()
+        }
+
+        context = execution.context if execution and execution.context else {}
+        raw_channel = context.get("intake_channel")
+        try:
+            intake_channel = (
+                CustomerOnboardingIntakeChannel(raw_channel) if raw_channel else None
+            )
+        except ValueError:
+            # Keep old execution records readable if their context predates the
+            # explicit intake-channel field or contains an unknown legacy value.
+            intake_channel = None
+
+        return CustomerOnboardingProgressResponse(
+            customer=CustomerResponse.model_validate(customer),
+            workflow_id=workflow.id if workflow is not None else None,
+            execution=(
+                WorkflowExecutionResponse.model_validate(execution)
+                if execution is not None
+                else None
+            ),
+            intake_channel=intake_channel,
+            document_count=sum(document_status_counts.values()),
+            document_status_counts=document_status_counts,
+            document_category_counts=document_category_counts,
+            verification_case_count=sum(verification_status_counts.values()),
+            verification_status_counts=verification_status_counts,
+        )
 
     async def _get_in_progress(self, customer_id: UUID) -> WorkflowExecution:
         await self._require_customer(customer_id)

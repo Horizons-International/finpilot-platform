@@ -26,6 +26,21 @@
     if (element) element.classList.add("d-none");
   }
 
+  function normalizeRole(value) {
+    // The API's UserRole.ADMINISTRATOR value is "Administrator", not the
+    // enum member name "ADMINISTRATOR". Accept both representations.
+    if (value && typeof value === "object") {
+      value = typeof value.value === "string"
+        ? value.value
+        : (typeof value.name === "string" ? value.name : "");
+    }
+    return String(value || "").replace(/[^a-z0-9]/gi, "").toUpperCase();
+  }
+
+  function isAdministrator(user) {
+    return Boolean(user && normalizeRole(user.role) === roleAdministrator);
+  }
+
   function showUser(user) {
     const name = [user.first_name, user.last_name].filter(Boolean).join(" ").trim() || user.email || "FinPilot user";
     setText("user-name", name);
@@ -104,6 +119,10 @@
     return cell;
   }
 
+  function customerProfileUrl(customerId) {
+    return "/customers/" + encodeURIComponent(customerId);
+  }
+
   function renderCustomers(customers) {
     const body = byId("customer-table-body");
     body.replaceChildren();
@@ -111,8 +130,10 @@
     customers.forEach(function (customer) {
       const row = document.createElement("tr");
       const nameCell = document.createElement("td");
-      const nameLink = createElement("a", "customer-name-link", [customer.first_name, customer.middle_name, customer.last_name].filter(Boolean).join(" "));
-      nameLink.href = "/customers/" + encodeURIComponent(customer.id);
+      const fullName = [customer.first_name, customer.middle_name, customer.last_name].filter(Boolean).join(" ");
+      const nameLink = createElement("a", "customer-name-link", fullName);
+      nameLink.href = customerProfileUrl(customer.id);
+      nameLink.setAttribute("aria-label", "Open profile for " + fullName);
       nameCell.appendChild(nameLink);
       const id = createElement("span", "customer-secondary", "ID: " + String(customer.id).slice(0, 8) + "…");
       id.title = String(customer.id);
@@ -131,9 +152,10 @@
       appendCell(row, formatDate(customer.created_at, false));
 
       const actionCell = createElement("td", "text-end");
-      const detailLink = createElement("a", "btn btn-sm btn-outline-primary", "View");
-      detailLink.href = "/customers/" + encodeURIComponent(customer.id);
-      actionCell.appendChild(detailLink);
+      const profileButton = createElement("a", "btn btn-sm btn-outline-primary", "Open profile");
+      profileButton.href = customerProfileUrl(customer.id);
+      profileButton.setAttribute("aria-label", "Open profile for " + fullName);
+      actionCell.appendChild(profileButton);
       row.appendChild(actionCell);
       body.appendChild(row);
     });
@@ -191,7 +213,7 @@
 
   async function initializeList(user) {
     const addButton = byId("add-customer-button");
-    if (addButton && user.role !== roleAdministrator) addButton.classList.add("d-none");
+    if (addButton && !isAdministrator(user)) addButton.classList.add("d-none");
 
     byId("customer-search-form").addEventListener("submit", function (event) {
       event.preventDefault();
@@ -225,7 +247,7 @@
   }
 
   async function initializeCreate(user) {
-    if (user.role !== roleAdministrator) {
+    if (!isAdministrator(user)) {
       showAlert("customer-form-alert", "Only Administrators can create customer records. Return to the customer directory.", "warning");
       const submit = byId("create-customer-submit");
       if (submit) submit.disabled = true;
@@ -256,7 +278,7 @@
       try {
         const customer = await api.request("/api/v1/customers", { method: "POST", body: payload });
         if (!customer || !customer.id) throw new Error("The API response did not include the new customer ID.");
-        window.location.assign("/customers/" + encodeURIComponent(customer.id));
+        window.location.assign(customerProfileUrl(customer.id));
       } catch (error) {
         showAlert("customer-form-alert", error.message || "Could not create the customer.", "danger");
       } finally {

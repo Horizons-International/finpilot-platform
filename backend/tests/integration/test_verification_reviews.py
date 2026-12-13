@@ -1,16 +1,25 @@
 import uuid
+from datetime import datetime, timezone
 
+from app.models.document import CustomerDocument
+from app.models.document_extraction import DocumentExtraction
 from app.models.notification import Notification
+from app.models.ocr_result import OCRResult
 from app.models.verification_case import IdentityVerificationCase
 from app.models.verification_review import VerificationReview
 from app.utils.enums import (
+    DocumentStatus,
+    ExtractionReviewStatus,
+    ExtractionStatus,
     NotificationEventType,
+    OCRProcessingStatus,
     ReviewDecision,
     UserRole,
     VerificationStatus,
 )
 from tests.helpers import (
     authenticate_client,
+    get_passport_document_type,
     initiate_verification,
 )
 
@@ -52,6 +61,63 @@ def start_verification_review(
     return response
 
 
+def seed_approved_case_evidence(
+    db_session,
+    admin,
+    customer_id,
+    case_id,
+):
+    """Create test-only document evidence ready for case-level review."""
+
+    document_type = get_passport_document_type(db_session)
+
+    document = CustomerDocument(
+        tenant_id=admin.tenant_id,
+        customer_id=customer_id,
+        verification_case_id=case_id,
+        document_type_id=document_type.id,
+        file_reference=f"test://verification-review/{uuid.uuid4()}",
+        file_name="test-passport.pdf",
+        file_type="application/pdf",
+        file_size=256,
+        status=DocumentStatus.UPLOADED,
+        uploaded_by=admin.id,
+    )
+    db_session.add(document)
+    db_session.flush()
+
+    ocr_result = OCRResult(
+        tenant_id=admin.tenant_id,
+        document_id=document.id,
+        provider_name="pytest",
+        request_id=uuid.uuid4(),
+        extracted_text=(
+            "John Smith\nPassport Number: TEST123456\nNationality: Sudanese"
+        ),
+        status=OCRProcessingStatus.COMPLETED,
+    )
+    db_session.add(ocr_result)
+    db_session.flush()
+
+    extraction = DocumentExtraction(
+        tenant_id=admin.tenant_id,
+        document_id=document.id,
+        ocr_result_id=ocr_result.id,
+        provider_name="pytest",
+        status=ExtractionStatus.COMPLETED,
+        review_status=ExtractionReviewStatus.APPROVED,
+        reviewed_by=admin.id,
+        reviewed_at=datetime.now(timezone.utc),
+        first_name="John",
+        last_name="Smith",
+        document_number="TEST123456",
+    )
+    db_session.add(extraction)
+    db_session.commit()
+
+    return document, ocr_result, extraction
+
+
 def assign_reviewer(db_session, case_id, reviewer):
     case = (
         db_session.query(IdentityVerificationCase)
@@ -74,23 +140,35 @@ def create_assigned_review_case(
     db_session,
     create_test_user,
 ):
-    # Create administrator.
+    # Create administrator and authenticate.
     admin = create_test_user(
         role=UserRole.ADMINISTRATOR,
         email=f"admin-{uuid.uuid4()}@example.com",
     )
-
-    # Authenticate as administrator.
     authenticate_client(client, admin)
 
-    # Administrator creates the customer.
+    # Create customer and draft verification case.
     customer_id = create_customer(client)
 
-    # Administrator creates the verification case.
     case_id = initiate_verification(
         client,
         customer_id,
     )["id"]
+
+    # Prepare evidence required by the Stage 4 gate.
+    seed_approved_case_evidence(
+        db_session,
+        admin,
+        customer_id,
+        case_id,
+    )
+
+    # Move the case from NOT_STARTED to PENDING.
+    response = client.patch(
+        f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/status",
+        json={"status": VerificationStatus.PENDING.value},
+    )
+    assert response.status_code == 200, response.text
 
     # Create reviewer.
     reviewer = create_test_user(
@@ -98,13 +176,22 @@ def create_assigned_review_case(
         email=f"reviewer-{uuid.uuid4()}@example.com",
     )
 
-    # Assign the case to the reviewer.
-    case = assign_reviewer(
-        db_session,
-        case_id,
-        reviewer,
+    # Assign through the actual API so the assignment evidence gate is tested.
+    response = client.patch(
+        f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/assignment",
+        json={"assigned_to": str(reviewer.id)},
+    )
+    assert response.status_code == 200, response.text
+
+    # Verify persisted state.
+    db_session.expire_all()
+    case = (
+        db_session.query(IdentityVerificationCase)
+        .filter(IdentityVerificationCase.id == case_id)
+        .first()
     )
 
+    assert case is not None
     assert case.status == VerificationStatus.PENDING
     assert case.assigned_to == reviewer.id
 

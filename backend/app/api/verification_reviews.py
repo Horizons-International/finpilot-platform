@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.async_security import require_async_roles
 from app.core.database import get_async_db
 from app.core.responses import APIResponse
-from app.core.security import UserRole
+from app.core.verification_settings import verification_settings
 from app.schemas.verification_review import (
     VerificationReviewCreate,
     VerificationReviewResponse,
@@ -15,6 +15,11 @@ from app.schemas.verification_review import (
 from app.services.async_verification_supporting_service import (
     AsyncVerificationReviewService,
 )
+from app.services.verification_case_evidence import require_case_documents_approved
+from app.services.verification_single_employee_policy import (
+    ensure_single_employee_manager,
+)
+from app.utils.enums import UserRole
 
 router = APIRouter(
     prefix=(
@@ -25,12 +30,23 @@ router = APIRouter(
 )
 
 
+def _authorize_case_reviewer(current_user: dict[str, Any]) -> None:
+    """Permit normal Reviewers, or opted-in managers assigned to themselves."""
+    actor_role = UserRole(current_user["role"])
+    if actor_role == UserRole.REVIEWER:
+        return
+    ensure_single_employee_manager(
+        actor_role,
+        enabled=verification_settings.VERIFICATION_SINGLE_EMPLOYEE_MODE,
+    )
+
+
 @router.post(
     "/start",
     response_model=APIResponse[None],
     status_code=status.HTTP_200_OK,
     summary="Start verification case review",
-    description="Starts verification case review.",
+    description="Starts review after confirming all attached documents are approved.",
 )
 async def start_review(
     request: Request,
@@ -40,12 +56,23 @@ async def start_review(
     current_user: dict[str, Any] = Depends(
         require_async_roles(
             UserRole.REVIEWER,
+            UserRole.ADMINISTRATOR,
+            UserRole.COMPLIANCE_OFFICER,
             resource_type="verification_case",
         )
     ),
 ) -> APIResponse[None]:
+    _authorize_case_reviewer(current_user)
     reviewer_id = UUID(current_user["sub"])
-    service = AsyncVerificationReviewService(db, UUID(current_user["tenant_id"]))
+    tenant_id = UUID(current_user["tenant_id"])
+    await require_case_documents_approved(
+        db,
+        tenant_id=tenant_id,
+        customer_id=customer_id,
+        verification_case_id=verification_case_id,
+        reviewer_id=reviewer_id,
+    )
+    service = AsyncVerificationReviewService(db, tenant_id)
 
     await service.start_review(
         customer_id=customer_id,
@@ -68,7 +95,9 @@ async def start_review(
     response_model=APIResponse[VerificationReviewResponse],
     status_code=status.HTTP_201_CREATED,
     summary="Review a verification case",
-    description="Creates verfication case review",
+    description=(
+        "Creates a case-level reviewer decision after confirming approved evidence."
+    ),
 )
 async def create_review(
     request: Request,
@@ -79,12 +108,23 @@ async def create_review(
     current_user: dict[str, Any] = Depends(
         require_async_roles(
             UserRole.REVIEWER,
+            UserRole.ADMINISTRATOR,
+            UserRole.COMPLIANCE_OFFICER,
             resource_type="verification_case",
         )
     ),
 ) -> APIResponse[VerificationReviewResponse]:
+    _authorize_case_reviewer(current_user)
     reviewer_id = UUID(current_user["sub"])
-    service = AsyncVerificationReviewService(db, UUID(current_user["tenant_id"]))
+    tenant_id = UUID(current_user["tenant_id"])
+    await require_case_documents_approved(
+        db,
+        tenant_id=tenant_id,
+        customer_id=customer_id,
+        verification_case_id=verification_case_id,
+        reviewer_id=reviewer_id,
+    )
+    service = AsyncVerificationReviewService(db, tenant_id)
 
     review = await service.create_review(
         customer_id=customer_id,

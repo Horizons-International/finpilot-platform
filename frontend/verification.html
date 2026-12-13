@@ -8,6 +8,7 @@
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css" rel="stylesheet">
   <link href="/static/css/app.css" rel="stylesheet">
   <link href="/static/css/verification.css" rel="stylesheet">
+  <link href="/static/css/verification-evidence.css" rel="stylesheet">
 </head>
 <body class="vfy-body">
   <div class="vfy-shell">
@@ -15,14 +16,14 @@
       <a class="vfy-brand" href="/dashboard"><span class="vfy-brand-mark">F</span><span>FinPilot</span></a>
       <div class="vfy-nav-label">WORKSPACE</div>
       <nav class="vfy-nav">
-        <a href="/dashboard"> <span class="vfy-nav-icon">▦</span> Dashboard</a>
+        <a href="/dashboard"><span class="vfy-nav-icon">▦</span> Dashboard</a>
         <a href="/customers"><span class="vfy-nav-icon">♙</span> Customers</a>
         <a class="active" href="/verification" aria-current="page"><span class="vfy-nav-icon">✓</span> Verification</a>
         <a href="/account"><span class="vfy-nav-icon">◎</span> My Account</a>
       </nav>
       <div class="vfy-sidebar-bottom">
         <div class="vfy-sidebar-caption">CUSTOMER OPERATIONS</div>
-        <div class="vfy-sidebar-note">Review identity checks, assign cases and record verification decisions.</div>
+        <div class="vfy-sidebar-note">Review identity checks, inspect approved document evidence, assign cases and record verification decisions.</div>
         <a class="vfy-doc-link" href="/docs" target="_blank" rel="noopener">API documentation ↗</a>
       </div>
     </aside>
@@ -32,7 +33,7 @@
         <div>
           <div class="vfy-eyebrow">CUSTOMER OPERATIONS</div>
           <h1>Customer verification</h1>
-          <p class="vfy-subtitle">Manage verification cases, reviewer assignments and decisions.</p>
+          <p class="vfy-subtitle">Review approved document evidence, manage reviewer assignments and record case decisions.</p>
         </div>
         <div class="vfy-user-chip" id="current-user-chip" aria-live="polite">
           <span class="vfy-avatar" id="current-user-avatar">FP</span>
@@ -73,12 +74,12 @@
           <div><h2>Find a customer</h2><p>Search for a customer to view or create verification cases.</p></div>
         </div>
         <div id="customer-search-block">
-        <form id="customer-search-form" class="vfy-search-form">
-          <label class="visually-hidden" for="customer-search">Customer name, email or phone</label>
-          <input class="form-control" id="customer-search" name="q" type="search" minlength="2" placeholder="Search by name, email or phone number" autocomplete="off">
-          <button class="btn btn-primary" type="submit">Search customers</button>
-        </form>
-        <div id="customer-search-results" class="vfy-search-results" aria-live="polite"></div>
+          <form id="customer-search-form" class="vfy-search-form">
+            <label class="visually-hidden" for="customer-search">Customer name, email or phone</label>
+            <input class="form-control" id="customer-search" name="q" type="search" minlength="2" placeholder="Search by name, email or phone number" autocomplete="off">
+            <button class="btn btn-primary" type="submit">Search customers</button>
+          </form>
+          <div id="customer-search-results" class="vfy-search-results" aria-live="polite"></div>
         </div>
 
         <div id="selected-customer" class="vfy-selected-customer d-none">
@@ -88,7 +89,7 @@
 
         <div id="customer-case-workspace" class="d-none">
           <div class="vfy-create-card" id="create-case-card">
-            <div><h3>Start a verification</h3><p>Choose a verification type. You can create a draft or initiate it as pending.</p></div>
+            <div><h3>Create a verification case</h3><p>Create a draft, upload its documents through the onboarding/document workflow, complete OCR and extraction, and have the document extraction reviewed and approved. Only then can the case be sent to a reviewer.</p></div>
             <form id="create-case-form" class="vfy-create-form">
               <label for="verification-type" class="form-label">Verification type</label>
               <select class="form-select" id="verification-type" required>
@@ -98,7 +99,7 @@
               </select>
               <div class="d-flex flex-wrap gap-2 mt-3">
                 <button class="btn btn-outline-primary" type="button" id="create-draft-case">Create draft</button>
-                <button class="btn btn-primary" type="submit">Initiate as pending</button>
+                <button class="btn btn-primary d-none" type="submit">Initiate as pending</button>
               </div>
             </form>
           </div>
@@ -117,6 +118,16 @@
           <div id="case-detail" class="vfy-case-detail d-none">
             <div class="vfy-detail-heading"><div><span class="vfy-eyebrow">CASE DETAILS</span><h3 id="detail-case-title">Verification case</h3><p id="detail-case-subtitle">—</p></div><button class="btn btn-sm btn-outline-secondary" id="close-case-detail" type="button">Close</button></div>
             <div id="detail-case-summary" class="vfy-detail-summary"></div>
+
+            <section id="case-evidence-panel" class="vfy-evidence-panel" aria-labelledby="case-evidence-title">
+              <div class="vfy-evidence-heading">
+                <div><h4 id="case-evidence-title">Document evidence</h4><p>Review each attached document and its human-approved extraction before starting the case review.</p></div>
+                <button class="btn btn-sm btn-outline-secondary" id="refresh-case-evidence" type="button">Refresh evidence</button>
+              </div>
+              <div id="case-evidence-gate" class="vfy-evidence-gate" aria-live="polite">Select a case to load its attached documents.</div>
+              <div id="case-evidence-list" class="vfy-evidence-list"><div class="vfy-evidence-empty">No case selected.</div></div>
+            </section>
+
             <div id="manager-actions" class="vfy-action-section d-none">
               <h4>Case management</h4>
               <div class="d-flex flex-wrap gap-2 align-items-end">
@@ -149,5 +160,7 @@
     </main>
   </div>
   <script src="/static/js/verification.js" defer></script>
+  <script src="/static/js/verification-evidence.js" defer></script>
+  <script src="/static/js/verification-single-employee.js" defer></script>
 </body>
 </html>

@@ -58,6 +58,19 @@ class ChangePasswordRequest(BaseModel):
     new_password: str = Field(min_length=12, max_length=128)
 
 
+class PasswordResetRequest(EmailFieldValidatorMixin, BaseModel):
+    """Request a reset link without revealing whether the email exists."""
+
+    email: EmailStr = Field(max_length=255)
+
+
+class PasswordResetConfirmRequest(BaseModel):
+    """Consume a one-time reset token and set a new password."""
+
+    token: str = Field(min_length=32, max_length=256)
+    new_password: str = Field(min_length=12, max_length=128)
+
+
 class MeResponse(BaseModel):
     id: str
     first_name: str

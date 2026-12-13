@@ -4,6 +4,7 @@ from app.core.config import settings
 from app.extraction.exceptions import ExtractionConfigurationError
 from app.extraction.providers.base import ExtractionProvider
 from app.extraction.providers.mock import MockExtractionProvider
+from app.extraction.providers.template import TemplateExtractionProvider
 from app.extraction.schemas.responses import DocumentExtractionResponse
 
 
@@ -27,8 +28,15 @@ def get_extraction_provider() -> ExtractionProvider:
             nationality="TEST",
             document_number="MOCK-EXTRACTION-0001",
         )
-
         return MockExtractionProvider(response=response)
+
+    if provider_name == "template":
+        if settings.ENVIRONMENT not in {"development", "testing"}:
+            raise ExtractionConfigurationError(
+                "Template extraction is limited to development and testing. "
+                "It only supports FinPilot's synthetic sample layouts."
+            )
+        return TemplateExtractionProvider()
 
     raise ExtractionConfigurationError(
         f"Unsupported extraction provider: {settings.EXTRACTION_PROVIDER}"
