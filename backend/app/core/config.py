@@ -31,7 +31,6 @@ class Settings(BaseSettings):
     DATABASE_POOL_TIMEOUT_SECONDS: int = Field(default=30, ge=1, le=300)
     DATABASE_POOL_RECYCLE_SECONDS: int = Field(default=1800, ge=60, le=86400)
     DATABASE_POOL_PRE_PING: bool = True
-    # Enable only temporarily when diagnosing pool checkout/checkin behavior.
     DATABASE_POOL_LOGGING: bool = False
 
     # Sandbox configuration
@@ -42,7 +41,7 @@ class Settings(BaseSettings):
     PUBLIC_BASE_URL: str = ""
     HTTPS_REQUIRED_IN_PRODUCTION: bool = True
 
-    # JWT. Explicit upper bounds prevent accidental long-lived credentials.
+    # JWT
     SECRET_KEY: str
     JWT_ACCESS_EXPIRE_MINUTES: int = Field(default=30, gt=0, le=60)
     JWT_REFRESH_EXPIRE_DAYS: int = Field(default=7, gt=0, le=30)
@@ -122,6 +121,16 @@ class Settings(BaseSettings):
     OCR_PROVIDER: str = "mock"
     EXTRACTION_PROVIDER: str = "mock"
 
+    # Local Tesseract configuration. The native engine and traineddata packages
+    # are installed separately from these Python settings.
+    OCR_LANGUAGES: str = Field(default="eng+ara", min_length=3, max_length=64)
+    OCR_TIMEOUT_SECONDS: int = Field(default=60, ge=1, le=300)
+    OCR_RENDER_DPI: int = Field(default=300, ge=100, le=600)
+    OCR_MAX_PDF_PAGES: int = Field(default=10, ge=1, le=100)
+    OCR_MAX_IMAGE_PIXELS: int = Field(default=40_000_000, ge=1_000_000, le=100_000_000)
+    OCR_PDF_NATIVE_TEXT_MIN_CHARS: int = Field(default=24, ge=1, le=500)
+    OCR_TESSERACT_CMD: str = ""
+
     AI_PROVIDER: str = "mock"
     AI_API_KEY: str = ""
     AI_MODEL: str = ""
@@ -136,6 +145,13 @@ class Settings(BaseSettings):
     SMS_PROVIDER: str = "mock"
     EMAIL_FROM_ADDRESS: str = ""
     SMS_FROM_NUMBER: str = ""
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = Field(default=587, ge=1, le=65535)
+    SMTP_USERNAME: str = ""
+    SMTP_PASSWORD: str = Field(default="", repr=False)
+    SMTP_USE_STARTTLS: bool = True
+    SMTP_USE_SSL: bool = False
+    SMTP_TIMEOUT_SECONDS: int = Field(default=20, ge=1, le=120)
 
     # SLA Monitoring
     SLA_APPROACHING_THRESHOLD_PERCENT: float = Field(default=20.0, gt=0.0, le=100.0)
@@ -149,6 +165,12 @@ class Settings(BaseSettings):
     # User Invitations
     USER_INVITATION_EXPIRE_HOURS: int = Field(default=48, gt=0, le=168)
 
+    # Password reset: short-lived tokens and database-backed request throttling.
+    PASSWORD_RESET_TOKEN_EXPIRE_MINUTES: int = Field(default=15, ge=5, le=60)
+    PASSWORD_RESET_REQUEST_LIMIT_PER_EMAIL: int = Field(default=5, ge=1, le=100)
+    PASSWORD_RESET_REQUEST_LIMIT_PER_IP: int = Field(default=25, ge=1, le=500)
+    PASSWORD_RESET_WINDOW_MINUTES: int = Field(default=15, ge=1, le=120)
+
     # Webhook delivery/retry configuration
     WEBHOOK_ENCRYPTION_KEY: str = ""
     WEBHOOK_DELIVERY_INTERVAL_SECONDS: int = Field(default=5, gt=0)
@@ -161,7 +183,7 @@ class Settings(BaseSettings):
     LOGIN_FAILURE_THRESHOLD: int = Field(default=5, ge=3, le=20)
     LOGIN_FAILURE_WINDOW_MINUTES: int = Field(default=15, ge=1, le=120)
 
-    # Request-level defensive controls. Tune to measured traffic patterns.
+    # Request-level defensive controls
     RATE_LIMIT_ENABLED: bool = True
     RATE_LIMIT_WINDOW_SECONDS: int = Field(default=60, ge=1, le=3600)
     RATE_LIMIT_REQUESTS_PER_IP: int = Field(default=3000, ge=1)

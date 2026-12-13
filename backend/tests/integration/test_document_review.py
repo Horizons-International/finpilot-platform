@@ -579,8 +579,10 @@ def test_update_document_review_records_field_changes(
 
     changes = {log.field_name: (log.old_value, log.new_value) for log in logs}
 
-    assert changes["first_name"] == ("John", "Jonathan")
-    assert changes["document_number"] == ("P123456", "P999999")
+    assert set(changes) == {"first_name", "document_number"}
+    assert changes["first_name"] == ("[REDACTED]", "[REDACTED]")
+    assert changes["document_number"] == ("[REDACTED]", "[REDACTED]")
+    assert all(log.action == "UPDATE" for log in logs)
 
 
 def test_update_document_review_does_not_record_unchanged_fields(

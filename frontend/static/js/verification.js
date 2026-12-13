@@ -4,7 +4,6 @@
   const API_ROOT = "/api/v1";
   const state = {
     user: null,
-    token: null,
     customer: null,
     cases: [],
     selectedCase: null,
@@ -20,107 +19,18 @@
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
   })[char]);
 
-  function isToken(value) {
-    return typeof value === "string" && value.trim().length >= 24;
-  }
-
-  function collectTokens(value, path, results, depth = 0) {
-    if (depth > 5 || value == null) return;
-    if (typeof value === "string") {
-      const trimmed = value.trim();
-      try {
-        const parsed = JSON.parse(trimmed);
-        if (parsed && typeof parsed === "object") {
-          collectTokens(parsed, path, results, depth + 1);
-          return;
-        }
-      } catch (_) { /* A regular token is not JSON. */ }
-      const pathLower = path.toLowerCase();
-      if (isToken(trimmed) && !pathLower.includes("refresh") && !pathLower.includes("id_token")) {
-        const score = (pathLower.includes("access") ? 20 : 0)
-          + (pathLower.includes("token") ? 5 : 0)
-          + (trimmed.split(".").length === 3 ? 2 : 0);
-        results.push({ token: trimmed, score });
-      }
-      return;
-    }
-    if (Array.isArray(value)) {
-      value.forEach((item, index) => collectTokens(item, `${path}[${index}]`, results, depth + 1));
-      return;
-    }
-    if (typeof value === "object") {
-      Object.entries(value).forEach(([key, nested]) => {
-        if (/refresh/i.test(key)) return;
-        collectTokens(nested, `${path}.${key}`, results, depth + 1);
-      });
-    }
-  }
-
-  function findAccessToken() {
-    const candidates = [];
-    for (let i = 0; i < sessionStorage.length; i += 1) {
-      const key = sessionStorage.key(i) || "";
-      if (/refresh/i.test(key)) continue;
-      const raw = sessionStorage.getItem(key);
-      if (!raw) continue;
-      collectTokens(raw, key, candidates);
-    }
-    candidates.sort((a, b) => b.score - a.score);
-    return candidates[0]?.token ?? null;
-  }
-
-  function responseMessage(payload, fallback) {
-    if (payload && typeof payload.message === "string" && payload.message.trim()) return payload.message;
-    if (Array.isArray(payload?.detail)) {
-      const messages = payload.detail.map((item) => item?.msg || item?.message).filter(Boolean);
-      if (messages.length) return messages.join("; ");
-    }
-    if (Array.isArray(payload?.errors)) {
-      const messages = payload.errors.map((item) => item?.message || item?.msg).filter(Boolean);
-      if (messages.length) return messages.join("; ");
-    }
-    if (typeof payload?.detail === "string") return payload.detail;
-    return fallback;
-  }
-
   async function apiRequest(path, options = {}) {
-    const token = state.token || findAccessToken();
-    if (!token) throw new Error("Your login session was not found in this browser tab. Sign in again and reopen Verification.");
-
-    const headers = new Headers(options.headers || {});
-    headers.set("Accept", "application/json");
-    headers.set("Authorization", `Bearer ${token}`);
-    if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
-      headers.set("Content-Type", "application/json");
-    }
-
-    let response;
     try {
-      response = await fetch(path.startsWith("/") ? path : `${API_ROOT}${path}`, {
-        ...options,
-        headers,
-        credentials: "same-origin",
-      });
-    } catch (_) {
-      throw new Error("FinPilot could not reach the API. Check that the backend is running and try again.");
-    }
+      return await window.FinPilotApi.request(path, options);
+    } catch (error) {
+      if (error instanceof TypeError) {
+        throw new Error(
+          "FinPilot could not reach the API. Check that the backend is running and try again."
+        );
+      }
 
-    let payload = null;
-    const contentType = response.headers.get("content-type") || "";
-    if (contentType.includes("application/json")) {
-      payload = await response.json().catch(() => null);
+      throw error;
     }
-    if (!response.ok || payload?.success === false) {
-      const message = responseMessage(payload, `Request failed (${response.status}).`);
-      if (response.status === 401) {
-        throw new Error(`${message} Your session may have expired; sign in again.`);
-      }
-      if (response.status === 403) {
-        throw new Error(`${message} Your account does not have permission for this action.`);
-      }
-      throw new Error(message);
-    }
-    return payload?.data ?? null;
   }
 
   function showAlert(message, kind = "danger") {
@@ -393,7 +303,7 @@
     setBusy(button, true, initiate ? "Initiating…" : "Creating…");
     clearAlert();
     try {
-      const created = await apiRequest(endpoint, { method: "POST", body: JSON.stringify({ verification_type: type }) });
+      const created = await apiRequest(endpoint, { method: "POST", body: { verification_type: type } });
       showAlert(initiate ? "Verification initiated and created as PENDING." : "Draft verification case created as NOT_STARTED.", "success");
       await loadCustomerCases();
       const matching = state.cases.find((item) => item.id === created?.id);
@@ -414,7 +324,7 @@
     setBusy(button, true, "Assigning…");
     try {
       await apiRequest(`${API_ROOT}/customers/${encodeURIComponent(state.customer.id)}/verification-cases/${encodeURIComponent(item.id)}/assignment`, {
-        method: "PATCH", body: JSON.stringify({ assigned_to: reviewerId }),
+        method: "PATCH", body: { assigned_to: reviewerId },
       });
       await loadCustomerCases();
       const refreshed = state.cases.find((candidate) => candidate.id === item.id);
@@ -435,7 +345,7 @@
     setBusy(button, true, "Updating…");
     try {
       await apiRequest(`${API_ROOT}/customers/${encodeURIComponent(state.customer.id)}/verification-cases/${encodeURIComponent(item.id)}/status`, {
-        method: "PATCH", body: JSON.stringify({ status: "PENDING" }),
+        method: "PATCH", body: { status: "PENDING" },
       });
       await loadCustomerCases();
       const refreshed = state.cases.find((candidate) => candidate.id === item.id);
@@ -495,7 +405,7 @@
     setBusy(button, true, "Submitting…");
     try {
       await apiRequest(`${API_ROOT}/customers/${encodeURIComponent(state.customer.id)}/verification-cases/${encodeURIComponent(item.id)}/reviews`, {
-        method: "POST", body: JSON.stringify({ decision, notes: notes || null }),
+        method: "POST", body: { decision, notes: notes || null },
       });
       $("#review-notes").value = "";
       await loadCustomerCases();
@@ -558,14 +468,24 @@
 
   async function initialize() {
     wireEvents();
-    state.token = findAccessToken();
-    if (!state.token) {
-      showAlert("Your login session was not found in this browser tab. Please sign in, then open Verification from the workspace.", "warning");
-      $("#queue-rows").innerHTML = '<tr><td colspan="6" class="vfy-empty">Sign in to view verification work.</td></tr>';
+    const session = window.FinPilotApi?.session;
+
+    if (
+      !session ||
+      (!session.getAccessToken() && !session.getRefreshToken())
+    ) {
+      showAlert(
+        "Your login session was not found. Please sign in and reopen Verification.",
+        "warning"
+      );
+
+      $("#queue-rows").innerHTML =
+        '<tr><td colspan="6" class="vfy-empty">Sign in to view verification work.</td></tr>';
+
       return;
     }
     try {
-      state.user = await apiRequest(`${API_ROOT}/me`);
+      state.user = await window.FinPilotAuth.getCurrentUser();
       setUserChip(state.user);
       state.canManage = ["Administrator", "Compliance Officer"].includes(state.user.role);
       state.isReviewer = state.user.role === "Reviewer";

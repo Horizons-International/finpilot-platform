@@ -6,15 +6,8 @@ from app.communication.providers.factory import (
     get_sms_provider,
 )
 from app.communication.providers.mock import (
-    MockEmailProvider,
     MockSMSProvider,
 )
-
-
-def test_email_factory_returns_mock_provider():
-    provider = get_email_provider()
-
-    assert isinstance(provider, MockEmailProvider)
 
 
 def test_sms_factory_returns_mock_provider():

@@ -1,22 +1,104 @@
 import time
 import uuid
+from datetime import datetime, timezone
 
 from app.models.audit_log import AuditLog
+from app.models.document import CustomerDocument
+from app.models.document_extraction import DocumentExtraction
 from app.models.notification import Notification
+from app.models.ocr_result import OCRResult
 from app.models.verification_case import IdentityVerificationCase
 from app.models.verification_case_assignment_history import (
     VerificationCaseAssignmentHistory,
 )
 from app.utils.enums import (
     AuditEventType,
+    DocumentStatus,
+    ExtractionReviewStatus,
+    ExtractionStatus,
     NotificationEventType,
+    OCRProcessingStatus,
     UserRole,
+    VerificationStatus,
 )
 from tests.helpers import (
     authenticate_client,
     create_customer_with_data,
     create_verification_case,
+    get_passport_document_type,
 )
+
+
+def create_pending_evidence_case(
+    client,
+    db_session,
+    customer_id,
+    *,
+    uploaded_by,
+):
+    """Create a case with approved synthetic evidence, ready for assignment.
+
+    The production evidence gate remains enabled; this helper prepares the
+    same evidence prerequisites directly in the integration-test database.
+    """
+    case = create_verification_case(client, customer_id)
+    case_id = uuid.UUID(case["id"])
+    document_type = get_passport_document_type(db_session)
+
+    document = CustomerDocument(
+        tenant_id=uploaded_by.tenant_id,
+        customer_id=uuid.UUID(str(customer_id)),
+        verification_case_id=case_id,
+        document_type_id=document_type.id,
+        file_reference=f"test://verification-assignment/{uuid.uuid4()}",
+        file_name="synthetic-assignment-test-passport.pdf",
+        file_type="application/pdf",
+        file_size=128,
+        status=DocumentStatus.UPLOADED,
+        uploaded_by=uploaded_by.id,
+    )
+    db_session.add(document)
+    db_session.flush()
+
+    ocr_result = OCRResult(
+        tenant_id=uploaded_by.tenant_id,
+        document_id=document.id,
+        provider_name="pytest",
+        request_id=uuid.uuid4(),
+        extracted_text=(
+            "SYNTHETIC TEST DOCUMENT\n"
+            "Name: Test Customer\n"
+            "Document Number: TEST-ASSIGNMENT-001"
+        ),
+        status=OCRProcessingStatus.COMPLETED,
+    )
+    db_session.add(ocr_result)
+    db_session.flush()
+
+    extraction = DocumentExtraction(
+        tenant_id=uploaded_by.tenant_id,
+        document_id=document.id,
+        ocr_result_id=ocr_result.id,
+        provider_name="pytest",
+        status=ExtractionStatus.COMPLETED,
+        review_status=ExtractionReviewStatus.APPROVED,
+        reviewed_by=uploaded_by.id,
+        reviewed_at=datetime.now(timezone.utc),
+        first_name="Test",
+        last_name="Customer",
+        document_number="TEST-ASSIGNMENT-001",
+    )
+    db_session.add(extraction)
+    db_session.commit()
+
+    pending_response = client.patch(
+        (f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/status"),
+        json={"status": VerificationStatus.PENDING.value},
+    )
+    assert pending_response.status_code == 200, pending_response.text
+
+    db_session.expire_all()
+    return case
 
 
 def test_manager_can_assign_case_to_reviewer(
@@ -48,9 +130,11 @@ def test_manager_can_assign_case_to_reviewer(
 
     customer_id = customer_response.json()["data"]["id"]
 
-    case = create_verification_case(
+    case = create_pending_evidence_case(
         client,
+        db_session,
         customer_id,
+        uploaded_by=manager,
     )
 
     case_id = case["id"]
@@ -159,9 +243,11 @@ def test_manager_can_reassign_case(
 
     authenticate_client(client, manager)
 
-    case = create_verification_case(
+    case = create_pending_evidence_case(
         client,
+        db_session,
         customer_id,
+        uploaded_by=manager,
     )
 
     case_id = case["id"]
@@ -236,6 +322,7 @@ def test_manager_can_reassign_case(
 
 def test_cannot_assign_case_to_same_reviewer(
     client,
+    db_session,
     create_test_user,
     cleanup_test_customers,
     cleanup_verification_case_assignments,
@@ -261,9 +348,11 @@ def test_cannot_assign_case_to_same_reviewer(
 
     customer_id = customer_response.json()["data"]["id"]
 
-    case = create_verification_case(
+    case = create_pending_evidence_case(
         client,
+        db_session,
         customer_id,
+        uploaded_by=manager,
     )
 
     case_id = case["id"]
@@ -289,6 +378,7 @@ def test_cannot_assign_case_to_same_reviewer(
 
 def test_cannot_assign_case_to_non_reviewer(
     client,
+    db_session,
     create_test_user,
     cleanup_test_customers,
     cleanup_verification_case_assignments,
@@ -314,9 +404,11 @@ def test_cannot_assign_case_to_non_reviewer(
 
     customer_id = customer_response.json()["data"]["id"]
 
-    case = create_verification_case(
+    case = create_pending_evidence_case(
         client,
+        db_session,
         customer_id,
+        uploaded_by=manager,
     )
 
     case_id = case["id"]
@@ -333,6 +425,7 @@ def test_cannot_assign_case_to_non_reviewer(
 
 def test_reviewer_can_view_own_assigned_cases(
     client,
+    db_session,
     create_test_user,
     cleanup_test_customers,
     cleanup_verification_case_assignments,
@@ -358,9 +451,11 @@ def test_reviewer_can_view_own_assigned_cases(
 
     customer_id = customer_response.json()["data"]["id"]
 
-    case = create_verification_case(
+    case = create_pending_evidence_case(
         client,
+        db_session,
         customer_id,
+        uploaded_by=manager,
     )
 
     case_id = case["id"]
@@ -392,6 +487,7 @@ def test_reviewer_can_view_own_assigned_cases(
 
 def test_manager_can_view_all_assigned_cases(
     client,
+    db_session,
     create_test_user,
     cleanup_test_customers,
     cleanup_verification_case_assignments,
@@ -417,9 +513,11 @@ def test_manager_can_view_all_assigned_cases(
 
     customer_id = customer_response.json()["data"]["id"]
 
-    case = create_verification_case(
+    case = create_pending_evidence_case(
         client,
+        db_session,
         customer_id,
+        uploaded_by=manager,
     )
 
     case_id = case["id"]
@@ -453,6 +551,7 @@ def test_manager_can_view_all_assigned_cases(
 
 def test_reviewer_cannot_assign_case(
     client,
+    db_session,
     create_test_user,
     cleanup_test_customers,
     cleanup_verification_case_assignments,
@@ -483,9 +582,11 @@ def test_reviewer_cannot_assign_case(
 
     customer_id = customer_response.json()["data"]["id"]
 
-    case = create_verification_case(
+    case = create_pending_evidence_case(
         client,
+        db_session,
         customer_id,
+        uploaded_by=admin,
     )
 
     case_id = case["id"]
@@ -504,6 +605,7 @@ def test_reviewer_cannot_assign_case(
 
 def test_auditor_cannot_assign_case(
     client,
+    db_session,
     create_test_user,
     cleanup_test_customers,
     cleanup_verification_case_assignments,
@@ -534,9 +636,11 @@ def test_auditor_cannot_assign_case(
 
     customer_id = customer_response.json()["data"]["id"]
 
-    case = create_verification_case(
+    case = create_pending_evidence_case(
         client,
+        db_session,
         customer_id,
+        uploaded_by=admin,
     )
 
     case_id = case["id"]
@@ -555,6 +659,7 @@ def test_auditor_cannot_assign_case(
 
 def test_assignment_history_is_available(
     client,
+    db_session,
     create_test_user,
     cleanup_test_customers,
     cleanup_verification_case_assignments,
@@ -585,9 +690,11 @@ def test_assignment_history_is_available(
 
     customer_id = customer_response.json()["data"]["id"]
 
-    case = create_verification_case(
+    case = create_pending_evidence_case(
         client,
+        db_session,
         customer_id,
+        uploaded_by=manager,
     )
 
     case_id = case["id"]
@@ -659,9 +766,11 @@ def test_assignment_is_audited(
 
     customer_id = customer_response.json()["data"]["id"]
 
-    case = create_verification_case(
+    case = create_pending_evidence_case(
         client,
+        db_session,
         customer_id,
+        uploaded_by=manager,
     )
 
     case_id = case["id"]
@@ -755,9 +864,11 @@ def test_reassigned_reviewer_loses_review_access(
 
     customer_id = customer_response.json()["data"]["id"]
 
-    case = create_verification_case(
+    case = create_pending_evidence_case(
         client,
+        db_session,
         customer_id,
+        uploaded_by=manager,
     )
 
     case_id = case["id"]

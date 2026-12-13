@@ -14,10 +14,16 @@ from app.schemas.auth import (
     ChangePasswordRequest,
     LoginRequest,
     LoginResponse,
+    PasswordResetConfirmRequest,
+    PasswordResetRequest,
     RefreshTokenRequest,
     RefreshTokenResponse,
 )
 from app.services.async_auth_service import AsyncAuthService
+from app.services.async_password_reset_service import (
+    GENERIC_RESET_MESSAGE,
+    AsyncPasswordResetService,
+)
 from app.services.async_user_invitation_acceptance_service import (
     AsyncUserInvitationAcceptanceService,
 )
@@ -64,6 +70,60 @@ async def refresh_token(
         success=True,
         message="Access token refreshed successfully.",
         data=result,
+    )
+
+
+@router.post(
+    "/password-reset/request",
+    response_model=APIResponse[dict[str, str]],
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Request a password reset",
+    description=(
+        "Sends a short-lived password reset link when an eligible account exists. "
+        "The response does not disclose whether the email address is registered."
+    ),
+)
+async def request_password_reset(
+    payload: PasswordResetRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_async_db),
+) -> APIResponse[dict[str, str]]:
+    await AsyncPasswordResetService(db).request_reset(
+        email=payload.email,
+        ip_address=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+    )
+    return APIResponse(
+        success=True,
+        message=GENERIC_RESET_MESSAGE,
+        data={"message": GENERIC_RESET_MESSAGE},
+    )
+
+
+@router.post(
+    "/password-reset/confirm",
+    response_model=APIResponse[dict[str, str]],
+    status_code=status.HTTP_200_OK,
+    summary="Confirm a password reset",
+    description=(
+        "Consumes a valid one-time password reset token, changes the password, "
+        "and revokes all existing user sessions."
+    ),
+)
+async def confirm_password_reset(
+    payload: PasswordResetConfirmRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_async_db),
+) -> APIResponse[dict[str, str]]:
+    await AsyncPasswordResetService(db).confirm_reset(
+        payload=payload,
+        ip_address=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+    )
+    return APIResponse(
+        success=True,
+        message="Password reset successfully. Please sign in with your new password.",
+        data={"message": "Password reset successfully."},
     )
 
 

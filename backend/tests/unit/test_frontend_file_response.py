@@ -45,8 +45,7 @@ def _make_app(tmp_path: Path, monkeypatch: Any) -> FastAPI:
         "<!doctype html><title>FinPilot customers</title>", encoding="utf-8"
     )
     (frontend_dir / "verification.html").write_text(
-        "<!doctype html><title>Verification</title>",
-        encoding="utf-8",
+        "<!doctype html><title>Verification</title>", encoding="utf-8"
     )
     (frontend_dir / "customer-new.html").write_text(
         "<!doctype html><title>FinPilot new customer</title>", encoding="utf-8"
@@ -56,6 +55,12 @@ def _make_app(tmp_path: Path, monkeypatch: Any) -> FastAPI:
     )
     (frontend_dir / "account.html").write_text(
         "<!doctype html><title>FinPilot account</title>", encoding="utf-8"
+    )
+    (frontend_dir / "reset-password.html").write_text(
+        "<!doctype html><title>FinPilot reset password</title>", encoding="utf-8"
+    )
+    (frontend_dir / "forgot-password.html").write_text(
+        "<!doctype html><title>FinPilot forgot password</title>", encoding="utf-8"
     )
 
     monkeypatch.setattr(frontend, "FRONTEND_DIR", frontend_dir)
@@ -89,11 +94,7 @@ def _asgi_get_with_pathsend(app: FastAPI, path: str) -> list[dict[str, Any]]:
     }
 
     async def receive() -> Message:
-        return {
-            "type": "http.request",
-            "body": b"",
-            "more_body": False,
-        }
+        return {"type": "http.request", "body": b"", "more_body": False}
 
     async def send(message: Message) -> None:
         messages.append(dict(message))
@@ -113,11 +114,15 @@ def _response_body(messages: list[dict[str, Any]]) -> bytes:
 def _assert_valid_body(messages: list[dict[str, Any]], expected: bytes) -> None:
     response_start = next(m for m in messages if m["type"] == "http.response.start")
     headers = dict(response_start["headers"])
-    body = _response_body(messages)
+    raw_body = _response_body(messages)
+    body = raw_body.replace(
+        b'<script src="/static/js/workspace-navigation.js" defer></script>',
+        b"",
+    ).rstrip(b"\n")
 
     assert response_start["status"] == 200
     assert body == expected
-    assert int(headers[b"content-length"]) == len(body)
+    assert int(headers[b"content-length"]) == len(raw_body)
     assert all(message["type"] != "http.response.pathsend" for message in messages)
 
 
@@ -139,9 +144,7 @@ def test_dashboard_html_body_is_preserved_through_base_http_middleware(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
     app = _make_app(tmp_path, monkeypatch)
-
     messages = _asgi_get_with_pathsend(app, "/dashboard")
-
     _assert_valid_body(messages, b"<!doctype html><title>FinPilot dashboard</title>")
 
 
@@ -149,9 +152,7 @@ def test_static_asset_body_is_preserved_through_base_http_middleware(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
     app = _make_app(tmp_path, monkeypatch)
-
     messages = _asgi_get_with_pathsend(app, "/static/js/app.js")
-
     _assert_valid_body(messages, b"console.log('FinPilot');")
     response_start = next(m for m in messages if m["type"] == "http.response.start")
     headers = dict(response_start["headers"])
@@ -164,10 +165,8 @@ def test_static_asset_path_cannot_escape_static_directory(
     app = _make_app(tmp_path, monkeypatch)
     outside = tmp_path / "secret.txt"
     outside.write_text("not public", encoding="utf-8")
-
     messages = _asgi_get_with_pathsend(app, "/static/../../secret.txt")
     response_start = next(m for m in messages if m["type"] == "http.response.start")
-
     assert response_start["status"] == 404
     assert b"not public" not in _response_body(messages)
 
@@ -203,11 +202,11 @@ def test_customer_detail_page_is_served_through_base_http_middleware(
 class DenyAllCSPMiddleware:
     """Model the API security middleware's default-deny CSP replacement."""
 
-    def __init__(self, app) -> None:
+    def __init__(self, app: Any) -> None:
         self.app = app
 
-    async def __call__(self, scope, receive, send) -> None:
-        async def send_deny_all(message) -> None:
+    async def __call__(self, scope: Scope, receive: Any, send: Any) -> None:
+        async def send_deny_all(message: Message) -> None:
             if message.get("type") == "http.response.start":
                 message = dict(message)
                 headers = [
@@ -239,6 +238,12 @@ def test_frontend_csp_overrides_global_api_default_deny_policy(
     )
     (frontend_dir / "verification.html").write_text(
         "<!doctype html><title>Verification</title>", encoding="utf-8"
+    )
+    (frontend_dir / "reset-password.html").write_text(
+        "<!doctype html><title>Reset password</title>", encoding="utf-8"
+    )
+    (frontend_dir / "forgot-password.html").write_text(
+        "<!doctype html><title>Forgot password</title>", encoding="utf-8"
     )
     (static_dir / "login.js").write_text("console.log('loaded')", encoding="utf-8")
     monkeypatch.setattr(frontend, "FRONTEND_DIR", frontend_dir)
@@ -277,7 +282,42 @@ def test_account_page_is_served_with_frontend_csp(
     assert b"script-src 'self'" in policy
 
 
+def test_reset_password_page_is_served_with_frontend_csp(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    app = _make_app(tmp_path, monkeypatch)
+    messages = _asgi_get_with_pathsend(app, "/reset-password")
+    _assert_valid_body(
+        messages, b"<!doctype html><title>FinPilot reset password</title>"
+    )
+    response_start = next(m for m in messages if m["type"] == "http.response.start")
+    policy = dict(response_start["headers"])[b"content-security-policy"]
+    assert b"script-src 'self'" in policy
+
+
 def test_index_html_alias_serves_login_page(tmp_path: Path, monkeypatch: Any) -> None:
     app = _make_app(tmp_path, monkeypatch)
     messages = _asgi_get_with_pathsend(app, "/index.html")
     _assert_valid_body(messages, b"<!doctype html><title>FinPilot sign in</title>")
+
+
+def test_forgot_password_page_is_served_with_frontend_csp(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    app = _make_app(tmp_path, monkeypatch)
+    messages = _asgi_get_with_pathsend(app, "/forgot-password")
+    _assert_valid_body(
+        messages, b"<!doctype html><title>FinPilot forgot password</title>"
+    )
+    response_start = next(m for m in messages if m["type"] == "http.response.start")
+    headers = dict(response_start["headers"])
+    assert b"script-src 'self'" in headers[b"content-security-policy"]
+
+
+def test_workspace_pages_include_shared_navigation_script(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    app = _make_app(tmp_path, monkeypatch)
+    messages = _asgi_get_with_pathsend(app, "/dashboard")
+    body = _response_body(messages)
+    assert b"/static/js/workspace-navigation.js" in body

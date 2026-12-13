@@ -14,7 +14,9 @@ from app.schemas.verification_case import (
     VerificationCaseStatusUpdate,
 )
 from app.services.async_verification_service import AsyncVerificationService
-from app.utils.enums import UserRole
+from app.services.verification_case_evidence import require_case_documents_approved
+from app.utils.enums import UserRole, VerificationStatus
+from app.utils.errors import bad_request
 
 router = APIRouter(
     prefix="/api/v1/customers/{customer_id}/verification-cases",
@@ -31,7 +33,7 @@ verification_router = APIRouter(
     response_model=APIResponse[VerificationCaseResponse],
     status_code=status.HTTP_201_CREATED,
     summary="Create verification case",
-    description="Create an identity verification case for a customer.",
+    description="Create a draft verification case for a customer.",
 )
 async def create_verification_case(
     request: Request,
@@ -56,7 +58,10 @@ async def create_verification_case(
     )
     return APIResponse(
         success=True,
-        message="Verification case created successfully.",
+        message=(
+            "Verification case created as a draft. Attach and approve its "
+            "documents before sending it to a reviewer."
+        ),
         data=VerificationCaseResponse.model_validate(case),
     )
 
@@ -93,7 +98,11 @@ async def get_verification_cases(
     response_model=APIResponse[VerificationCaseResponse],
     status_code=status.HTTP_200_OK,
     summary="Patch verification case status",
-    description="Updates verification case status.",
+    description=(
+        "Updates verification case status. Moving a draft into the reviewer queue "
+        "requires every attached document to have a completed, "
+        "human-approved extraction."
+    ),
 )
 async def update_verification_case_status(
     customer_id: UUID,
@@ -109,6 +118,19 @@ async def update_verification_case_status(
     ),
     service: AsyncVerificationService = Depends(get_async_verification_service),
 ) -> APIResponse[VerificationCaseResponse]:
+    if status_data.status != VerificationStatus.PENDING:
+        raise bad_request(
+            "This endpoint only moves a draft into PENDING. An assigned Reviewer "
+            "must start the case review and record the final verification decision."
+        )
+
+    await require_case_documents_approved(
+        service.db,
+        tenant_id=service.tenant_id,
+        customer_id=customer_id,
+        verification_case_id=case_id,
+    )
+
     case = await service.update_status(
         customer_id=customer_id,
         case_id=case_id,
@@ -129,8 +151,11 @@ async def update_verification_case_status(
     "/verification",
     response_model=APIResponse[VerificationCaseResponse],
     status_code=status.HTTP_201_CREATED,
-    summary="Initiate verification case",
-    description="Initiate verification case by ID.",
+    summary="Create draft verification case",
+    description=(
+        "Creates a draft case. It is not placed in the reviewer queue until "
+        "all attached documents have approved extraction reviews."
+    ),
 )
 async def initiate_verification(
     request: Request,
@@ -145,9 +170,13 @@ async def initiate_verification(
     ),
     service: AsyncVerificationService = Depends(get_async_verification_service),
 ) -> APIResponse[VerificationCaseResponse]:
-    case = await service.initiate_verification(
+    # Keep the legacy route for API compatibility, but do not let it bypass the
+    # document-review gate by creating a PENDING case without evidence.
+    case = await service.create_case(
         customer_id=customer_id,
-        verification_data=verification_data,
+        case_data=VerificationCaseCreate(
+            verification_type=verification_data.verification_type
+        ),
         user_id=UUID(current_user["sub"]),
         email=current_user["email"],
         ip_address=request.client.host if request.client else None,
@@ -155,12 +184,15 @@ async def initiate_verification(
     )
     return APIResponse(
         success=True,
-        message="Verification initiated successfully.",
+        message=(
+            "Verification case created as a draft. Attach and approve its "
+            "documents before sending it to a reviewer."
+        ),
         data=VerificationCaseResponse.model_validate(case),
     )
 
 
-@router.post(
+@verification_router.post(
     "/{verification_case_id}/provider-verification",
     response_model=APIResponse[VerificationResponse],
     status_code=status.HTTP_201_CREATED,

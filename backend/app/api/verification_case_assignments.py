@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.async_security import require_async_roles
 from app.core.database import get_async_db
 from app.core.responses import APIResponse
+from app.core.verification_settings import verification_settings
 from app.schemas.verification_case_assignment import (
     AssignedVerificationCaseResponse,
     AssignedVerificationCasesResponse,
@@ -14,9 +15,13 @@ from app.schemas.verification_case_assignment import (
     VerificationCaseAssignmentRequest,
     VerificationCaseAssignmentResponse,
 )
+from app.services.async_single_employee_verification_service import (
+    AsyncSingleEmployeeVerificationService,
+)
 from app.services.async_verification_supporting_service import (
     AsyncVerificationCaseAssignmentService,
 )
+from app.services.verification_case_evidence import require_case_documents_approved
 from app.utils.enums import UserRole
 from app.utils.errors import unauthorized
 
@@ -54,14 +59,49 @@ def _service_for_tenant(
     )
 
 
+@router.get(
+    "/verification-cases/workflow-policy",
+    response_model=APIResponse[dict[str, bool]],
+    status_code=status.HTTP_200_OK,
+    summary="Get verification workflow policy",
+    description=(
+        "Returns whether the tenant's current application configuration allows "
+        "an Administrator or Compliance Officer to review a case assigned to "
+        "their own account."
+    ),
+)
+async def get_verification_workflow_policy(
+    current_user: dict[str, Any] = Depends(
+        require_async_roles(
+            UserRole.ADMINISTRATOR,
+            UserRole.COMPLIANCE_OFFICER,
+            UserRole.REVIEWER,
+            resource_type="verification_case",
+        )
+    ),
+) -> APIResponse[dict[str, bool]]:
+    del current_user  # Role-gated policy read; no tenant data is returned.
+    return APIResponse(
+        success=True,
+        message="Verification workflow policy retrieved successfully.",
+        data={
+            "single_employee_mode_enabled": (
+                verification_settings.VERIFICATION_SINGLE_EMPLOYEE_MODE
+            )
+        },
+    )
+
+
 @router.patch(
     "/customers/{customer_id}/verification-cases/{verification_case_id}/assignment",
     response_model=APIResponse[VerificationCaseAssignmentResponse],
     status_code=status.HTTP_200_OK,
     summary="Assign a verification case",
     description=(
-        "Assign or reassign a verification case to an active reviewer. "
-        "Only administrators and compliance officers can perform assignments."
+        "Assign or reassign a PENDING verification case to an active Reviewer. "
+        "When single-employee mode is enabled, an Administrator or Compliance "
+        "Officer may instead assign the case to their own account. All attached "
+        "documents must have completed, human-approved extractions."
     ),
 )
 async def assign_verification_case(
@@ -79,16 +119,39 @@ async def assign_verification_case(
     ),
 ) -> APIResponse[VerificationCaseAssignmentResponse]:
     user_id, email = _get_authenticated_user(current_user)
-    ip_address, user_agent = _request_metadata(request)
-    history = await _service_for_tenant(db, current_user).assign_case(
+    tenant_id = UUID(current_user["tenant_id"])
+    # Prevent draft cases, missing documents, and unfinished/rejected extraction
+    # reviews from being placed in a reviewer's workload queue.
+    await require_case_documents_approved(
+        db,
+        tenant_id=tenant_id,
         customer_id=customer_id,
         verification_case_id=verification_case_id,
-        reviewer_id=payload.assigned_to,
-        assigned_by=user_id,
-        assigned_by_email=email,
-        ip_address=ip_address,
-        user_agent=user_agent,
+        require_pending=True,
     )
+    ip_address, user_agent = _request_metadata(request)
+    if payload.assigned_to == user_id:
+        history = await AsyncSingleEmployeeVerificationService(
+            db, tenant_id=tenant_id
+        ).assign_case_to_self(
+            customer_id=customer_id,
+            verification_case_id=verification_case_id,
+            actor_id=user_id,
+            actor_role=UserRole(current_user["role"]),
+            actor_email=email,
+            ip_address=ip_address,
+            user_agent=user_agent,
+        )
+    else:
+        history = await _service_for_tenant(db, current_user).assign_case(
+            customer_id=customer_id,
+            verification_case_id=verification_case_id,
+            reviewer_id=payload.assigned_to,
+            assigned_by=user_id,
+            assigned_by_email=email,
+            ip_address=ip_address,
+            user_agent=user_agent,
+        )
     response = VerificationCaseAssignmentResponse(
         verification_case_id=history.verification_case_id,
         assigned_to=history.assigned_to,
@@ -104,7 +167,10 @@ async def assign_verification_case(
 
 
 @router.get(
-    "/customers/{customer_id}/verification-cases/{verification_case_id}/assignment-history",
+    (
+        "/customers/{customer_id}/verification-cases/"
+        "{verification_case_id}/assignment-history"
+    ),
     response_model=APIResponse[list[VerificationCaseAssignmentHistoryResponse]],
     status_code=status.HTTP_200_OK,
     summary="Get verification case assignment history",

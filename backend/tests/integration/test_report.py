@@ -133,6 +133,12 @@ def test_verification_summary_returns_accurate_counts(
 
     set_verification_case_status(
         db_session,
+        pending_case_id,
+        VerificationStatus.PENDING,
+    )
+
+    set_verification_case_status(
+        db_session,
         approved_case_id,
         VerificationStatus.APPROVED,
     )

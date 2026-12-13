@@ -17,11 +17,14 @@ dependencies = [
     "openpyxl>=3.1.5",
     "pgvector>=0.5.0",
     "phonenumbers>=9.0.38",
+    "pillow>=11.0.0,<13.0.0",
     "psycopg[binary]>=3.3.4",
+    "pypdf>=6.19.0",
+    "pypdfium2>=5.15.2,<6.0.0",
     "pydantic>=2.13.4",
     "pydantic-settings>=2.14.2",
     "pyjwt[crypto]>=2.15.1",
-    "pypdf>=6.19.0",
+    "pytesseract>=0.3.13,<0.4.0",
     "python-dotenv>=1.2.2",
     "reportlab>=5.0.1",
     "sqlalchemy>=2.0.51",
@@ -51,11 +54,7 @@ line-length = 88
 target-version = "py312"
 
 [tool.ruff.lint]
-select = [
-    "E",
-    "F",
-    "I",
-]
+select = ["E", "F", "I"]
 
 [tool.black]
 line-length = 88
@@ -67,9 +66,7 @@ warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = false
 ignore_missing_imports = true
-exclude = [
-    '^alembic/',
-]
+exclude = ['^alembic/']
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

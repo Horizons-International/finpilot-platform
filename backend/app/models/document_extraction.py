@@ -1,12 +1,13 @@
 from datetime import date, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, func
+from sqlalchemy import DateTime, ForeignKey, String, Text, func, text
 from sqlalchemy import Enum as SQLEnum
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PostgreSQLUUID
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.data_protection import EncryptedDate, EncryptedString
+from app.core.data_protection import EncryptedDate, EncryptedJSON, EncryptedString
 from app.core.database import Base
 from app.utils.enums import ExtractionReviewStatus, ExtractionStatus
 
@@ -70,6 +71,18 @@ class DocumentExtraction(Base):
     )
     expiry_date: Mapped[date | None] = mapped_column(EncryptedDate(), nullable=True)
     address: Mapped[str | None] = mapped_column(EncryptedString(), nullable=True)
+
+    # Template-specific fields are encrypted JSON. The canonical identity
+    # fields above remain separately encrypted columns.
+    detected_document_type: Mapped[str | None] = mapped_column(
+        String(100), nullable=True
+    )
+    additional_fields: Mapped[dict[str, object]] = mapped_column(
+        EncryptedJSON(), nullable=False, default=dict, server_default=text("'{}'")
+    )
+    validation_warnings: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

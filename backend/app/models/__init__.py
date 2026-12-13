@@ -79,6 +79,7 @@ from app.models.partner_onboarding import (  # noqa: F401
     PartnerOnboarding,
     PartnerOnboardingHistory,
 )
+from app.models.password_reset_token import PasswordResetToken  # noqa: F401
 from app.models.report_export import ReportExport  # noqa: F401
 from app.models.risk_prediction import RiskPrediction  # noqa: F401
 from app.models.risk_score_threshold import RiskScoreThreshold  # noqa: F401
