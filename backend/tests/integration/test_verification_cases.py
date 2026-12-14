@@ -1114,3 +1114,31 @@ def test_providers_does_not_change_core_logic(
     assert response.status == VerificationStatus.APPROVED
     assert response.reference_id == "fake-reference-123"
     assert response.message == "Verification approved."
+
+
+def test_customer_onboarding_officer_cannot_make_case_level_verification_decision(
+    client, create_test_user, cleanup_test_customers
+):
+    officer = create_test_user(
+        email="onboarding-officer-no-final-approval@example.com",
+        role=UserRole.CUSTOMER_ONBOARDING_OFFICER,
+    )
+    authenticate_client(client, officer)
+    customer = create_customer_with_data(
+        client, email="onboarding-officer-no-final-approval-customer@example.com"
+    )
+    assert customer.status_code == 201
+    customer_id = customer.json()["data"]["id"]
+    case = create_verification_case(client, customer_id)
+    case_id = case["id"]
+
+    start_review = client.post(
+        (f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/reviews/start")
+    )
+    assert start_review.status_code == 403
+
+    self_assignment = client.patch(
+        f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/assignment",
+        json={"assigned_to": str(officer.id)},
+    )
+    assert self_assignment.status_code == 403

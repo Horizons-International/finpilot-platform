@@ -14,6 +14,7 @@
   <script src="/static/js/api.js" defer></script>
   <script src="/static/js/auth.js" defer></script>
   <script src="/static/js/staff-assisted-onboarding.js" defer></script>
+  <script src="/static/js/customer-onboarding-resume.js" defer></script>
 </head>
 <body class="app-page" id="staff-assisted-onboarding-page">
   <div class="app-shell">
@@ -151,7 +152,7 @@
             </div>
 
             <div class="alert alert-info py-2 staff-help mb-4">
-              This creates a customer profile and starts the staff-assisted onboarding execution. It does not create an internal FinPilot user account or send an invitation email.
+              This creates a customer profile and starts staff-assisted onboarding when the tenant has an active Customer Onboarding workflow. If the workflow is missing, FinPilot initializes it in DRAFT for administrator review and activation. This does not create an internal FinPilot user account or send an invitation email.
             </div>
             <div class="customer-form-actions">
               <a class="btn btn-outline-secondary" href="/customers">Cancel</a>

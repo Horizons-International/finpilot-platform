@@ -20,6 +20,7 @@ from app.api.api_keys import router as api_keys_router
 from app.api.audit_events import router as audit_events_router
 from app.api.auth import router as auth_router
 from app.api.billing import router as billing_router
+from app.api.branch_fast_track import router as branch_fast_track_router
 from app.api.case_priorities import router as case_priorities_router
 from app.api.compliance_analytics import router as compliance_analytics_router
 from app.api.compliance_cases import router as compliance_cases_router
@@ -251,6 +252,7 @@ app.include_router(customer_audit_logs_router)
 app.include_router(customer_onboarding_router)
 app.include_router(customer_success_router)
 app.include_router(customer_feedback_router)
+app.include_router(branch_fast_track_router)
 app.include_router(developer_portal_router)
 app.include_router(risk_scoring_router)
 app.include_router(risk_predictions_router)

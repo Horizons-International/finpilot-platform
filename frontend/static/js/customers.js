@@ -37,8 +37,9 @@
     return String(value || "").replace(/[^a-z0-9]/gi, "").toUpperCase();
   }
 
-  function isAdministrator(user) {
-    return Boolean(user && normalizeRole(user.role) === roleAdministrator);
+  function canCreateCustomer(user) {
+    const role = normalizeRole(user && user.role);
+    return role === roleAdministrator || role === "CUSTOMERONBOARDINGOFFICER";
   }
 
   function showUser(user) {
@@ -202,7 +203,7 @@
       byId("customer-empty").classList.toggle("d-none", customers.length !== 0);
     } catch (error) {
       const message = error && error.status === 403
-        ? "Your role does not have permission to search the customer directory. Administrators and Compliance Officers can use this page."
+        ? "Your role does not have permission to search the customer directory. Administrators, Compliance Officers, and Customer Onboarding Officers can use this page."
         : (error.message || "Could not load customers.");
       showAlert("customer-alert", message, "danger");
       setText("customer-total-chip", "Unavailable");
@@ -213,7 +214,7 @@
 
   async function initializeList(user) {
     const addButton = byId("add-customer-button");
-    if (addButton && !isAdministrator(user)) addButton.classList.add("d-none");
+    if (addButton && !canCreateCustomer(user)) addButton.classList.add("d-none");
 
     byId("customer-search-form").addEventListener("submit", function (event) {
       event.preventDefault();
@@ -247,8 +248,8 @@
   }
 
   async function initializeCreate(user) {
-    if (!isAdministrator(user)) {
-      showAlert("customer-form-alert", "Only Administrators can create customer records. Return to the customer directory.", "warning");
+    if (!canCreateCustomer(user)) {
+      showAlert("customer-form-alert", "Only Administrators and Customer Onboarding Officers can create customer records. Return to the customer directory.", "warning");
       const submit = byId("create-customer-submit");
       if (submit) submit.disabled = true;
       return;

@@ -1,0 +1,190 @@
+from typing import Any
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Request, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.async_security import require_async_roles
+from app.core.database import get_async_db
+from app.core.responses import APIResponse
+from app.models.customer import Customer
+from app.models.document import CustomerDocument
+from app.models.workflow import Workflow, WorkflowExecution
+from app.schemas.branch_fast_track import (
+    BranchFastTrackCompleteRequest,
+    BranchFastTrackPolicyResponse,
+)
+from app.schemas.document_fraud_analysis import DocumentFraudAnalysisResponse
+from app.schemas.workflow import WorkflowExecutionResponse
+from app.services.async_branch_fast_track_service import (
+    AsyncBranchFastTrackService,
+)
+from app.services.async_document_processing_service import (
+    AsyncDocumentFraudAnalysisService,
+)
+from app.utils.enums import UserRole, WorkflowExecutionStatus
+from app.utils.errors import bad_request, forbidden, not_found
+
+router = APIRouter(prefix="/api/v1", tags=["Branch Fast-Track Onboarding"])
+
+
+def _service(db: AsyncSession, user: dict[str, Any]) -> AsyncBranchFastTrackService:
+    db.info["tenant_user_id"] = UUID(user["sub"])
+    db.info["tenant_user_email"] = user.get("email")
+    return AsyncBranchFastTrackService(db, UUID(user["tenant_id"]))
+
+
+@router.get(
+    "/onboarding/branch-fast-track/policy",
+    response_model=APIResponse[BranchFastTrackPolicyResponse],
+    status_code=status.HTTP_200_OK,
+    summary="Get branch fast-track onboarding policy",
+)
+async def get_branch_fast_track_policy(
+    db: AsyncSession = Depends(get_async_db),
+    current_user: dict[str, Any] = Depends(
+        require_async_roles(
+            UserRole.CUSTOMER_ONBOARDING_OFFICER,
+            resource_type="customer_onboarding",
+        )
+    ),
+) -> APIResponse[BranchFastTrackPolicyResponse]:
+    policy = await _service(db, current_user).get_policy()
+    return APIResponse(
+        success=True,
+        message="Branch fast-track onboarding policy retrieved successfully.",
+        data=BranchFastTrackPolicyResponse(
+            enabled=policy.enabled,
+            max_risk_score=policy.max_risk_score,
+            risk_factor_keys=list(policy.risk_factor_keys),
+        ),
+    )
+
+
+@router.post(
+    "/customers/{customer_id}/onboarding/branch-fast-track/analyze-documents",
+    response_model=APIResponse[list[DocumentFraudAnalysisResponse]],
+    status_code=status.HTTP_200_OK,
+    summary="Run deterministic document authenticity checks for branch onboarding",
+)
+async def analyze_branch_onboarding_documents(
+    customer_id: UUID,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: dict[str, Any] = Depends(
+        require_async_roles(
+            UserRole.CUSTOMER_ONBOARDING_OFFICER,
+            resource_type="customer_onboarding",
+        )
+    ),
+) -> APIResponse[list[DocumentFraudAnalysisResponse]]:
+    user_id = UUID(current_user["sub"])
+    tenant_id = UUID(current_user["tenant_id"])
+    service = _service(db, current_user)
+    policy = await service.get_policy()
+    if not policy.enabled:
+        raise forbidden("Branch fast-track onboarding is not enabled for this tenant.")
+
+    customer = await db.scalar(
+        select(Customer).where(
+            Customer.id == customer_id,
+            Customer.tenant_id == tenant_id,
+        )
+    )
+    if customer is None:
+        raise not_found("Customer")
+
+    execution = await db.scalar(
+        select(WorkflowExecution)
+        .join(Workflow, Workflow.id == WorkflowExecution.workflow_id)
+        .where(
+            WorkflowExecution.tenant_id == tenant_id,
+            WorkflowExecution.entity_type == "customer",
+            WorkflowExecution.entity_id == customer_id,
+            WorkflowExecution.status == WorkflowExecutionStatus.IN_PROGRESS,
+            WorkflowExecution.started_by == user_id,
+            Workflow.name == "Customer Onboarding",
+            Workflow.tenant_id == tenant_id,
+        )
+    )
+    if execution is None:
+        raise forbidden(
+            "Start the Customer Onboarding workflow with this account before "
+            "running branch document checks."
+        )
+
+    document_result = await db.scalars(
+        select(CustomerDocument.id).where(
+            CustomerDocument.tenant_id == tenant_id,
+            CustomerDocument.customer_id == customer_id,
+        )
+    )
+    document_ids = list(document_result.all())
+    if not document_ids:
+        raise bad_request(
+            "Upload the customer's documents before running fraud checks."
+        )
+
+    fraud_service = AsyncDocumentFraudAnalysisService(db, tenant_id)
+    results: list[DocumentFraudAnalysisResponse] = []
+    for document_id in document_ids:
+        results.append(
+            await fraud_service.analyze(
+                document_id,
+                user_id=user_id,
+                use_ai=False,
+            )
+        )
+
+    return APIResponse(
+        success=True,
+        message=(
+            "Deterministic document authenticity checks completed. Any flagged "
+            "document requires Compliance review."
+        ),
+        data=results,
+    )
+
+
+@router.post(
+    "/{customer_id}/onboarding/branch-fast-track/complete",
+    response_model=APIResponse[WorkflowExecutionResponse],
+    status_code=status.HTTP_200_OK,
+    summary="Complete an eligible branch onboarding without a separate Compliance step",
+    description=(
+        "Completes a low-risk customer onboarding when the tenant has enabled "
+        "branch fast-track, the same officer performed the prior onboarding steps, "
+        "all document extractions are approved, the customer has a qualifying low-risk "
+        "profile, and no unresolved compliance case exists."
+    ),
+)
+async def complete_branch_fast_track(
+    customer_id: UUID,
+    payload: BranchFastTrackCompleteRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: dict[str, Any] = Depends(
+        require_async_roles(
+            UserRole.CUSTOMER_ONBOARDING_OFFICER,
+            resource_type="customer_onboarding",
+        )
+    ),
+) -> APIResponse[WorkflowExecutionResponse]:
+    ip_address = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent")
+    execution = await _service(db, current_user).complete(
+        customer_id=customer_id,
+        actor_id=UUID(current_user["sub"]),
+        actor_role=UserRole(current_user["role"]),
+        email=current_user["email"],
+        notes=payload.notes,
+        ip_address=ip_address,
+        user_agent=user_agent,
+    )
+    return APIResponse(
+        success=True,
+        message=(
+            "Customer onboarding completed through the branch fast-track process."
+        ),
+        data=WorkflowExecutionResponse.model_validate(execution),
+    )

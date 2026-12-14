@@ -41,3 +41,8 @@ test_storage/
 !/deploy/environments/*.env.example
 /deploy/.deploy-state/
 /release-evidence/
+
+# Local patch backups and credential-bearing Docker environment file
+*.mypy-fix.bak
+*.before_lifecycle_fix.bak
+/docker/.env

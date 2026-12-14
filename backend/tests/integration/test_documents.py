@@ -727,3 +727,31 @@ def test_reviewer_can_retrieve_customer_documents(
 
     assert data["total"] == 1
     assert len(data["documents"]) == 1
+
+
+def test_customer_onboarding_officer_can_upload_customer_document(
+    client, db_session, create_test_user, cleanup_test_customers, cleanup_test_files
+):
+    officer = create_test_user(
+        email="document-onboarding-officer@example.com",
+        role=UserRole.CUSTOMER_ONBOARDING_OFFICER,
+    )
+    authenticate_client(client, officer)
+    customer = create_customer_with_data(
+        client, email="document-onboarding-officer-customer@example.com"
+    )
+    assert customer.status_code == 201
+    customer_id = customer.json()["data"]["id"]
+    case = create_verification_case(client, customer_id)
+    document_type = get_passport_document_type(db_session)
+
+    response = upload_document(
+        client,
+        customer_id,
+        case["id"],
+        document_type.id,
+        filename="onboarding-officer-passport.pdf",
+        content=b"%PDF-1.4 onboarding officer test document",
+    )
+    assert response.status_code == 201
+    cleanup_test_files(response.json()["data"]["file_reference"])

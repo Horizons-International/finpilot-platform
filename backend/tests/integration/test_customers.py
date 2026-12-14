@@ -628,3 +628,43 @@ def test_search_customers_requires_authorization(
     )
 
     assert response.status_code == 403
+
+
+def test_customer_onboarding_officer_can_create_update_and_read_customer(
+    client, create_test_user, cleanup_test_customers
+):
+    officer = create_test_user(
+        role=UserRole.CUSTOMER_ONBOARDING_OFFICER,
+        email="customer-onboarding-officer-create@example.com",
+    )
+    authenticate_client(client, officer)
+
+    created = create_customer(client)
+    assert created.status_code == 201
+    customer_id = created.json()["data"]["id"]
+
+    updated = client.put(
+        f"/api/v1/customers/{customer_id}",
+        json={"first_name": "Branch", "last_name": "Customer"},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["data"]["first_name"] == "Branch"
+
+    retrieved = client.get(f"/api/v1/customers/{customer_id}")
+    assert retrieved.status_code == 200
+    assert retrieved.json()["data"]["id"] == customer_id
+
+    searched = client.get(
+        "/api/v1/customers", params={"email": "john.smith@example.com"}
+    )
+    assert searched.status_code == 200
+    assert any(
+        item["id"] == customer_id for item in searched.json()["data"]["customers"]
+    )
+
+    # The role is operational: it cannot change the customer's lifecycle status.
+    status_update = client.patch(
+        f"/api/v1/customers/{customer_id}/status",
+        json={"status": "verified"},
+    )
+    assert status_update.status_code == 403

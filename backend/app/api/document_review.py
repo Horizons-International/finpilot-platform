@@ -35,6 +35,7 @@ _REVIEW_ROLES = (
     UserRole.ADMINISTRATOR,
     UserRole.COMPLIANCE_OFFICER,
     UserRole.REVIEWER,
+    UserRole.CUSTOMER_ONBOARDING_OFFICER,
 )
 _PREVIEW_CONTENT_TYPES = {"application/pdf", "image/png", "image/jpeg"}
 
@@ -98,8 +99,6 @@ async def preview_document(
         )
     )
     if document is None:
-        # Reuse the review service's tenant-access audit path for missing or
-        # cross-tenant document identifiers.
         await _service(db, current_user)._document(document_id)
         raise not_found("Customer document")
 

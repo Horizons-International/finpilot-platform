@@ -21,6 +21,17 @@ router = APIRouter(
 )
 
 
+_ADDRESS_OPERATORS = (
+    UserRole.ADMINISTRATOR,
+    UserRole.CUSTOMER_ONBOARDING_OFFICER,
+)
+_ADDRESS_READERS = (
+    UserRole.ADMINISTRATOR,
+    UserRole.COMPLIANCE_OFFICER,
+    UserRole.CUSTOMER_ONBOARDING_OFFICER,
+)
+
+
 @router.post(
     "/{customer_id}/addresses",
     response_model=APIResponse[CustomerAddressResponse],
@@ -33,20 +44,15 @@ async def create_customer_address(
     data: CustomerAddressCreate,
     db: AsyncSession = Depends(get_async_db),
     current_user: dict[str, Any] = Depends(
-        require_async_roles(
-            UserRole.ADMINISTRATOR,
-            resource_type="customer",
-        )
+        require_async_roles(*_ADDRESS_OPERATORS, resource_type="customer")
     ),
 ) -> APIResponse[CustomerAddressResponse]:
     service = AsyncCustomerAddressService(db, UUID(current_user["tenant_id"]))
-
     address = await service.create_address(
         customer_id=customer_id,
         data=data,
         created_by=UUID(current_user["sub"]),
     )
-
     return APIResponse(
         success=True,
         message="Customer address created successfully.",
@@ -65,17 +71,11 @@ async def get_customer_addresses(
     customer_id: UUID,
     db: AsyncSession = Depends(get_async_db),
     current_user: dict[str, Any] = Depends(
-        require_async_roles(
-            UserRole.ADMINISTRATOR,
-            UserRole.COMPLIANCE_OFFICER,
-            resource_type="customer",
-        )
+        require_async_roles(*_ADDRESS_READERS, resource_type="customer")
     ),
 ) -> APIResponse[list[CustomerAddressResponse]]:
     service = AsyncCustomerAddressService(db, UUID(current_user["tenant_id"]))
-
     addresses = await service.get_addresses(customer_id=customer_id)
-
     return APIResponse(
         success=True,
         message="Customer addresses retrieved successfully.",
@@ -96,21 +96,16 @@ async def update_customer_address(
     data: CustomerAddressUpdate,
     db: AsyncSession = Depends(get_async_db),
     current_user: dict[str, Any] = Depends(
-        require_async_roles(
-            UserRole.ADMINISTRATOR,
-            resource_type="customer",
-        )
+        require_async_roles(*_ADDRESS_OPERATORS, resource_type="customer")
     ),
 ) -> APIResponse[CustomerAddressResponse]:
     service = AsyncCustomerAddressService(db, UUID(current_user["tenant_id"]))
-
     address = await service.update_address(
         customer_id=customer_id,
         address_id=address_id,
         data=data,
         updated_by=UUID(current_user["sub"]),
     )
-
     return APIResponse(
         success=True,
         message="Customer address updated successfully.",
@@ -130,20 +125,15 @@ async def set_customer_address_primary(
     address_id: UUID,
     db: AsyncSession = Depends(get_async_db),
     current_user: dict[str, Any] = Depends(
-        require_async_roles(
-            UserRole.ADMINISTRATOR,
-            resource_type="customer",
-        )
+        require_async_roles(*_ADDRESS_OPERATORS, resource_type="customer")
     ),
 ) -> APIResponse[CustomerAddressResponse]:
     service = AsyncCustomerAddressService(db, UUID(current_user["tenant_id"]))
-
     address = await service.set_primary(
         customer_id=customer_id,
         address_id=address_id,
         updated_by=UUID(current_user["sub"]),
     )
-
     return APIResponse(
         success=True,
         message="Customer address marked as primary successfully.",

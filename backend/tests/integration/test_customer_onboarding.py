@@ -289,3 +289,33 @@ def test_onboarding_advance_moves_only_one_step_at_a_time(
 
     assert len(in_progress_steps) == 1
     assert in_progress_steps[0]["step_name"] == "Customer Information"
+
+
+def test_customer_onboarding_officer_can_run_operational_onboarding_steps(
+    client,
+    create_test_user,
+    cleanup_test_customers,
+    cleanup_workflow_executions,
+):
+    officer = create_test_user(
+        email="onboarding-officer-workflow@example.com",
+        role=UserRole.CUSTOMER_ONBOARDING_OFFICER,
+    )
+    authenticate_client(client, officer)
+
+    customer = create_customer_with_data(
+        client, email="onboarding-officer-customer@example.com"
+    )
+    assert customer.status_code == 201
+    customer_id = customer.json()["data"]["id"]
+
+    started = client.post(f"/api/v1/customers/{customer_id}/onboarding")
+    assert started.status_code == 200
+    first_step = started.json()["data"]["step_executions"][0]
+    assert first_step["assigned_role"] == UserRole.CUSTOMER_ONBOARDING_OFFICER.value
+
+    advanced = client.post(
+        f"/api/v1/customers/{customer_id}/onboarding/advance", json={}
+    )
+    assert advanced.status_code == 200
+    assert advanced.json()["data"]["step_executions"][0]["status"] == "COMPLETED"

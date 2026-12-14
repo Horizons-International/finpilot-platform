@@ -41,11 +41,11 @@ _ACTIVE_EXECUTION_STATUSES = {
 # New tenants receive the same baseline workflow, initially in DRAFT so an
 # administrator can review it before activating it through /api/v1/workflows.
 _DEFAULT_WORKFLOW_STEPS: tuple[tuple[str, UserRole], ...] = (
-    ("Create Account", UserRole.REVIEWER),
-    ("Customer Information", UserRole.REVIEWER),
-    ("Address Collection", UserRole.REVIEWER),
-    ("Document Upload", UserRole.REVIEWER),
-    ("Identity Verification", UserRole.REVIEWER),
+    ("Create Account", UserRole.CUSTOMER_ONBOARDING_OFFICER),
+    ("Customer Information", UserRole.CUSTOMER_ONBOARDING_OFFICER),
+    ("Address Collection", UserRole.CUSTOMER_ONBOARDING_OFFICER),
+    ("Document Upload", UserRole.CUSTOMER_ONBOARDING_OFFICER),
+    ("Identity Verification", UserRole.CUSTOMER_ONBOARDING_OFFICER),
     ("Compliance Review", UserRole.COMPLIANCE_OFFICER),
     ("Approved", UserRole.COMPLIANCE_OFFICER),
 )

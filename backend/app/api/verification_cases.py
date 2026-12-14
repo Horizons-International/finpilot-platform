@@ -43,6 +43,7 @@ async def create_verification_case(
         require_async_roles(
             UserRole.ADMINISTRATOR,
             UserRole.COMPLIANCE_OFFICER,
+            UserRole.CUSTOMER_ONBOARDING_OFFICER,
             resource_type="verification_case",
         )
     ),
@@ -80,6 +81,7 @@ async def get_verification_cases(
             UserRole.ADMINISTRATOR,
             UserRole.COMPLIANCE_OFFICER,
             UserRole.REVIEWER,
+            UserRole.CUSTOMER_ONBOARDING_OFFICER,
             resource_type="verification_case",
         )
     ),
@@ -113,6 +115,7 @@ async def update_verification_case_status(
         require_async_roles(
             UserRole.ADMINISTRATOR,
             UserRole.COMPLIANCE_OFFICER,
+            UserRole.CUSTOMER_ONBOARDING_OFFICER,
             resource_type="verification_case",
         )
     ),
@@ -165,6 +168,7 @@ async def initiate_verification(
         require_async_roles(
             UserRole.ADMINISTRATOR,
             UserRole.COMPLIANCE_OFFICER,
+            UserRole.CUSTOMER_ONBOARDING_OFFICER,
             resource_type="verification_case",
         )
     ),

@@ -82,6 +82,10 @@ jobs:
           cache-dependency-glob: backend/uv.lock
       - name: Install locked dependencies
         run: uv sync --locked
+      - name: Export dependency audit requirements
+        run: uv export --locked --format requirements.txt --all-groups --no-emit-project --output-file requirements-security-audit.txt
+      - name: Audit third-party dependencies
+        run: uvx pip-audit --strict --requirement requirements-security-audit.txt
       - name: Apply migrations
         run: uv run alembic upgrade head
       - name: Ruff

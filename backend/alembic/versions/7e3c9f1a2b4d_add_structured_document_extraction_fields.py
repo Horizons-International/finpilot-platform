@@ -3,7 +3,7 @@
 """Add template-specific structured extraction fields.
 
 Revision ID: 7e3c9f1a2b4d
-Revises: f4d9c23a8b61
+Revises: c5d78a0e41b2
 Create Date: 2026-12-10 00:00:00.000000
 """
 
