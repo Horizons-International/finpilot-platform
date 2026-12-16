@@ -34,7 +34,11 @@ async def create_customer(
     customer_data: CustomerCreate,
     service: AsyncCustomerService = Depends(get_async_customer_service),
     current_user: dict[str, Any] = Depends(
-        require_async_roles(UserRole.ADMINISTRATOR, resource_type="customer")
+        require_async_roles(
+            UserRole.ADMINISTRATOR,
+            UserRole.CUSTOMER_ONBOARDING_OFFICER,
+            resource_type="customer",
+        )
     ),
 ) -> APIResponse[CustomerResponse]:
     customer = await service.create_customer(
@@ -56,7 +60,11 @@ async def create_customer(
     response_model=APIResponse[CustomerResponse],
     status_code=status.HTTP_200_OK,
     summary="Update customer",
-    description="Updates an existing customer.",
+    description=(
+        "Updates customer profile information. Customer Onboarding Officers may "
+        "update profile fields while performing staff-assisted onboarding; only "
+        "Administrators can change customer lifecycle status."
+    ),
 )
 async def update_customer(
     request: Request,
@@ -64,7 +72,11 @@ async def update_customer(
     customer_data: CustomerUpdate,
     service: AsyncCustomerService = Depends(get_async_customer_service),
     current_user: dict[str, Any] = Depends(
-        require_async_roles(UserRole.ADMINISTRATOR, resource_type="customer")
+        require_async_roles(
+            UserRole.ADMINISTRATOR,
+            UserRole.CUSTOMER_ONBOARDING_OFFICER,
+            resource_type="customer",
+        )
     ),
 ) -> APIResponse[CustomerResponse]:
     customer = await service.update_customer(
@@ -146,6 +158,7 @@ async def search_customers(
         require_async_roles(
             UserRole.ADMINISTRATOR,
             UserRole.COMPLIANCE_OFFICER,
+            UserRole.CUSTOMER_ONBOARDING_OFFICER,
             resource_type="customer",
         )
     ),
@@ -183,6 +196,7 @@ async def get_customer(
             UserRole.ADMINISTRATOR,
             UserRole.COMPLIANCE_OFFICER,
             UserRole.REVIEWER,
+            UserRole.CUSTOMER_ONBOARDING_OFFICER,
             resource_type="customer",
         )
     ),

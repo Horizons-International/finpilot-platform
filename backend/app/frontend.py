@@ -1,12 +1,8 @@
 """Serve the lightweight same-origin FinPilot browser frontend.
 
-Frontend files are deliberately returned as ordinary in-memory Response bodies
-instead of FileResponse/StaticFiles. Some Starlette/Uvicorn combinations use the
-optional ``http.response.pathsend`` ASGI extension for file responses. A
-BaseHTTPMiddleware in the surrounding application stack can consume that
-extension without forwarding the file bytes, leaving Content-Length inconsistent.
-The frontend bundle is small, so reading these local assets and returning a
-normal Response is a simple, compatible way to avoid that transport path.
+Frontend files are returned as ordinary in-memory Response bodies instead of
+FileResponse/StaticFiles. This avoids optional ASGI path-send behavior that can
+interact poorly with middleware wrapping response streams.
 """
 
 from __future__ import annotations
@@ -40,6 +36,16 @@ _WORKSPACE_NAVIGATION_SCRIPT = (
     '<script src="/static/js/workspace-navigation.js" defer></script>'
 )
 
+_ONBOARDING_STEP_SLUGS = {
+    "create-account",
+    "customer-information",
+    "address-collection",
+    "document-upload",
+    "identity-verification",
+    "compliance-review",
+    "approved",
+}
+
 
 def _is_frontend_path(path: str) -> bool:
     """Identify browser UI routes and their same-origin static assets."""
@@ -52,6 +58,7 @@ def _is_frontend_path(path: str) -> bool:
             "/account",
             "/customers",
             "/verification",
+            "/settings",
             "/reset-password",
             "/forgot-password",
         }
@@ -61,14 +68,7 @@ def _is_frontend_path(path: str) -> bool:
 
 
 class FrontendContentSecurityPolicyMiddleware:
-    """Restore the frontend CSP after the global API security middleware.
-
-    SecurityMonitoringMiddleware intentionally applies a deny-all CSP to API
-    responses. It also replaces any CSP already set by a route. This outer ASGI
-    middleware restores a narrowly-scoped policy only for frontend pages/assets,
-    allowing same-origin JavaScript and the integrity-pinned Bootstrap CDN while
-    leaving API routes under the existing restrictive policy.
-    """
+    """Restore the scoped frontend CSP after global API security middleware."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -137,7 +137,7 @@ def _html_response(
 
 
 def _asset_response(asset_path: str) -> Response:
-    """Return one static asset without FileResponse's optional path-send path."""
+    """Return a static asset without FileResponse's optional path-send path."""
     static_root = STATIC_DIR.resolve()
     candidate = (static_root / asset_path).resolve()
 
@@ -163,7 +163,7 @@ def _asset_response(asset_path: str) -> Response:
 
 
 def install_frontend(app: FastAPI) -> None:
-    """Register login, workspace, account, password pages and local assets."""
+    """Register sign-in, workspace, customer and local static asset routes."""
     index_file = FRONTEND_DIR / "index.html"
     dashboard_file = FRONTEND_DIR / "dashboard.html"
     customers_file = FRONTEND_DIR / "customers.html"
@@ -171,23 +171,27 @@ def install_frontend(app: FastAPI) -> None:
     customer_detail_file = FRONTEND_DIR / "customer-detail.html"
     verification_file = FRONTEND_DIR / "verification.html"
     account_file = FRONTEND_DIR / "account.html"
+    settings_file = FRONTEND_DIR / "system-settings.html"
     reset_password_file = FRONTEND_DIR / "reset-password.html"
     forgot_password_file = FRONTEND_DIR / "forgot-password.html"
+    customer_onboarding_step_file = FRONTEND_DIR / "customer-onboarding-step.html"
+    customer_onboarding_documents_file = (
+        FRONTEND_DIR / "customer-onboarding-documents.html"
+    )
 
     required_files = {
         "index.html": index_file,
         "dashboard.html": dashboard_file,
         "account.html": account_file,
         "verification.html": verification_file,
+        "customer-onboarding-step.html": customer_onboarding_step_file,
+        "customer-onboarding-documents.html": customer_onboarding_documents_file,
     }
-
     missing_files = [
         name for name, path in required_files.items() if not path.is_file()
     ]
-
     if not STATIC_DIR.is_dir():
         missing_files.append("static/")
-
     if missing_files:
         raise RuntimeError(
             "FinPilot frontend assets are missing. "
@@ -212,6 +216,10 @@ def install_frontend(app: FastAPI) -> None:
     def frontend_verification() -> HTMLResponse:
         return _html_response(verification_file, include_workspace_navigation=True)
 
+    @app.get("/settings", response_class=HTMLResponse, include_in_schema=False)
+    def frontend_settings() -> HTMLResponse:
+        return _html_response(settings_file, include_workspace_navigation=True)
+
     @app.get("/reset-password", response_class=HTMLResponse, include_in_schema=False)
     def frontend_reset_password() -> HTMLResponse:
         return _html_response(reset_password_file)
@@ -228,14 +236,52 @@ def install_frontend(app: FastAPI) -> None:
     def frontend_customers() -> HTMLResponse:
         return _html_response(customers_file, include_workspace_navigation=True)
 
+    # These browser routes are deliberately separate from the API routes under
+    # /api/v1/customers/{customer_id}/onboarding.
+    @app.get(
+        "/customers/{customer_id}/onboarding",
+        response_class=HTMLResponse,
+        include_in_schema=False,
+    )
+    def frontend_customer_onboarding(customer_id: str) -> HTMLResponse:
+        del customer_id
+        return _html_response(
+            customer_onboarding_step_file, include_workspace_navigation=True
+        )
+
+    @app.get(
+        "/customers/{customer_id}/onboarding/documents",
+        response_class=HTMLResponse,
+        include_in_schema=False,
+    )
+    def frontend_customer_onboarding_documents(customer_id: str) -> HTMLResponse:
+        del customer_id
+        return _html_response(
+            customer_onboarding_documents_file, include_workspace_navigation=True
+        )
+
+    @app.get(
+        "/customers/{customer_id}/onboarding/steps/{step_slug}",
+        response_class=HTMLResponse,
+        include_in_schema=False,
+    )
+    def frontend_customer_onboarding_step(
+        customer_id: str, step_slug: str
+    ) -> HTMLResponse:
+        del customer_id
+        if step_slug not in _ONBOARDING_STEP_SLUGS:
+            raise HTTPException(status_code=404, detail="Onboarding step not found")
+        return _html_response(
+            customer_onboarding_step_file, include_workspace_navigation=True
+        )
+
     @app.get(
         "/customers/{customer_id}",
         response_class=HTMLResponse,
         include_in_schema=False,
     )
     def frontend_customer_detail(customer_id: str) -> HTMLResponse:
-        # The API performs UUID validation and tenant-scoped record authorization.
-        # The frontend route only returns the static view shell.
+        # The API performs UUID validation and tenant-scoped authorization.
         del customer_id
         return _html_response(customer_detail_file, include_workspace_navigation=True)
 
@@ -243,7 +289,5 @@ def install_frontend(app: FastAPI) -> None:
     def frontend_asset(asset_path: str) -> Response:
         return _asset_response(asset_path)
 
-    # Register this last so it wraps the existing security middleware. The
-    # global middleware replaces route CSP headers with default-src 'none';
-    # without this scoped override the browser blocks frontend JavaScript.
+    # Register this last so it wraps the existing security middleware.
     app.add_middleware(FrontendContentSecurityPolicyMiddleware)

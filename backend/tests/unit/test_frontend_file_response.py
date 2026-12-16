@@ -62,6 +62,14 @@ def _make_app(tmp_path: Path, monkeypatch: Any) -> FastAPI:
     (frontend_dir / "forgot-password.html").write_text(
         "<!doctype html><title>FinPilot forgot password</title>", encoding="utf-8"
     )
+    (frontend_dir / "customer-onboarding-step.html").write_text(
+        "<!doctype html><title>FinPilot customer onboarding step</title>",
+        encoding="utf-8",
+    )
+    (frontend_dir / "customer-onboarding-documents.html").write_text(
+        "<!doctype html><title>FinPilot customer onboarding documents</title>",
+        encoding="utf-8",
+    )
 
     monkeypatch.setattr(frontend, "FRONTEND_DIR", frontend_dir)
     monkeypatch.setattr(frontend, "STATIC_DIR", static_dir)
@@ -244,6 +252,14 @@ def test_frontend_csp_overrides_global_api_default_deny_policy(
     )
     (frontend_dir / "forgot-password.html").write_text(
         "<!doctype html><title>Forgot password</title>", encoding="utf-8"
+    )
+    (frontend_dir / "customer-onboarding-step.html").write_text(
+        "<!doctype html><title>FinPilot customer onboarding step</title>",
+        encoding="utf-8",
+    )
+    (frontend_dir / "customer-onboarding-documents.html").write_text(
+        "<!doctype html><title>FinPilot customer onboarding documents</title>",
+        encoding="utf-8",
     )
     (static_dir / "login.js").write_text("console.log('loaded')", encoding="utf-8")
     monkeypatch.setattr(frontend, "FRONTEND_DIR", frontend_dir)

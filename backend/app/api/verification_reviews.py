@@ -7,10 +7,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.async_security import require_async_roles
 from app.core.database import get_async_db
 from app.core.responses import APIResponse
-from app.core.verification_settings import verification_settings
 from app.schemas.verification_review import (
     VerificationReviewCreate,
     VerificationReviewResponse,
+)
+from app.services.async_verification_mode_policy import (
+    is_single_employee_mode_enabled,
 )
 from app.services.async_verification_supporting_service import (
     AsyncVerificationReviewService,
@@ -30,15 +32,16 @@ router = APIRouter(
 )
 
 
-def _authorize_case_reviewer(current_user: dict[str, Any]) -> None:
-    """Permit normal Reviewers, or opted-in managers assigned to themselves."""
+async def _authorize_case_reviewer(
+    current_user: dict[str, Any],
+    db: AsyncSession,
+) -> None:
+    """Permit Reviewers, or tenant-enabled managers assigned to themselves."""
     actor_role = UserRole(current_user["role"])
     if actor_role == UserRole.REVIEWER:
         return
-    ensure_single_employee_manager(
-        actor_role,
-        enabled=verification_settings.VERIFICATION_SINGLE_EMPLOYEE_MODE,
-    )
+    enabled = await is_single_employee_mode_enabled(db, UUID(current_user["tenant_id"]))
+    ensure_single_employee_manager(actor_role, enabled=enabled)
 
 
 @router.post(
@@ -62,7 +65,7 @@ async def start_review(
         )
     ),
 ) -> APIResponse[None]:
-    _authorize_case_reviewer(current_user)
+    await _authorize_case_reviewer(current_user, db)
     reviewer_id = UUID(current_user["sub"])
     tenant_id = UUID(current_user["tenant_id"])
     await require_case_documents_approved(
@@ -114,7 +117,7 @@ async def create_review(
         )
     ),
 ) -> APIResponse[VerificationReviewResponse]:
-    _authorize_case_reviewer(current_user)
+    await _authorize_case_reviewer(current_user, db)
     reviewer_id = UUID(current_user["sub"])
     tenant_id = UUID(current_user["tenant_id"])
     await require_case_documents_approved(

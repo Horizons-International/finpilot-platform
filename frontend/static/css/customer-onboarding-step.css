@@ -1,0 +1,75 @@
+.onboarding-page-heading { align-items: flex-start; }
+.onboarding-progress-card { padding: 18px 20px; }
+.onboarding-progress { height: 9px; border-radius: 999px; background: #edf1f6; }
+.onboarding-progress .progress-bar { border-radius: 999px; background: #1769aa; transition: width .2s ease; }
+.onboarding-layout { display: grid; grid-template-columns: minmax(225px, 285px) minmax(0, 1fr); gap: 18px; align-items: start; }
+.onboarding-step-nav-card { padding: 18px 14px; position: sticky; top: 18px; }
+.onboarding-step-nav { display: grid; gap: 6px; }
+.onboarding-nav-item { width: 100%; display: flex; align-items: flex-start; gap: 10px; padding: 11px 10px; border: 1px solid transparent; border-radius: 10px; background: #fff; color: #34465b; text-align: left; text-decoration: none; transition: background .15s ease, border-color .15s ease; }
+.onboarding-nav-item:hover { background: #f6f9fc; color: #1e456d; }
+.onboarding-nav-item.active { background: #eef6ff; border-color: #c9def4; color: #164c7d; }
+.onboarding-nav-item.completed .onboarding-nav-number { background: #e8f7ef; color: #167447; }
+.onboarding-nav-item.locked { color: #8c98a7; background: #fafbfd; }
+.onboarding-nav-number { flex: 0 0 27px; width: 27px; height: 27px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: #edf1f6; color: #63748a; font-size: .72rem; font-weight: 800; }
+.onboarding-nav-copy { min-width: 0; display: grid; gap: 3px; }
+.onboarding-nav-copy strong { font-size: .78rem; line-height: 1.25; }
+.onboarding-nav-copy small { color: #8997a8; font-size: .66rem; line-height: 1.35; }
+.onboarding-nav-loading { color: #7d8b9b; padding: 10px; font-size: .78rem; }
+.onboarding-role-note { display: grid; gap: 5px; border-top: 1px solid #edf1f5; margin-top: 16px; padding: 14px 6px 2px; }
+.onboarding-role-note strong { font-size: .72rem; color: #42536a; }
+.onboarding-role-note span { font-size: .68rem; line-height: 1.5; color: #8391a1; }
+.onboarding-step-card { padding: 22px; min-width: 0; }
+.onboarding-step-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; border-bottom: 1px solid #edf1f5; padding-bottom: 18px; }
+.step-owner-badge { display: inline-flex; align-items: center; white-space: nowrap; border-radius: 999px; background: #f0f3f7; color: #53647a; padding: 7px 11px; font-size: .68rem; font-weight: 750; }
+.onboarding-step-content { display: grid; gap: 16px; }
+.step-info-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 22px; }
+.step-info-item { padding: 11px 0; border-bottom: 1px solid #edf1f5; min-width: 0; }
+.step-info-item span { display: block; margin-bottom: 4px; color: #8996a6; font-size: .65rem; font-weight: 750; text-transform: uppercase; letter-spacing: .04em; }
+.step-info-item strong { display: block; color: #34465b; font-size: .8rem; overflow-wrap: anywhere; }
+.step-checklist { display: grid; gap: 9px; padding: 14px; border: 1px solid #e8edf3; border-radius: 11px; background: #fafbfd; }
+.step-checklist label { display: flex; align-items: flex-start; gap: 9px; color: #506176; font-size: .77rem; line-height: 1.45; }
+.step-checklist input { margin-top: 3px; accent-color: #1769aa; }
+.step-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.step-form-grid .full-width { grid-column: 1 / -1; }
+.step-address-list { display: grid; gap: 9px; }
+.step-address-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; border: 1px solid #e8edf3; border-radius: 10px; padding: 12px 13px; }
+.step-address-copy { display: grid; gap: 3px; min-width: 0; }
+.step-address-copy strong { color: #34465b; font-size: .77rem; }
+.step-address-copy small { color: #8593a3; font-size: .68rem; }
+.step-address-primary { align-self: start; white-space: nowrap; font-size: .63rem; font-weight: 800; border-radius: 999px; padding: 5px 8px; color: #17633f; background: #eaf7f0; }
+.step-address-empty { color: #8492a3; border: 1px dashed #dbe3ec; border-radius: 10px; padding: 15px; font-size: .75rem; }
+.step-action-card { border: 1px solid #e5ebf2; border-radius: 12px; padding: 15px; background: #fafbfd; }
+.step-action-card h3 { font-size: .88rem; font-weight: 750; color: #36495f; margin: 0 0 6px; }
+.step-action-card p { font-size: .74rem; line-height: 1.55; color: #79889a; margin: 0 0 12px; }
+.step-count-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+.step-count-item { border: 1px solid #e8edf3; border-radius: 10px; padding: 12px; background: #fff; }
+.step-count-item strong { display: block; font-size: 1.1rem; color: #34465b; }
+.step-count-item small { color: #8492a3; font-size: .67rem; }
+.step-case-list { display: grid; gap: 7px; }
+.step-case-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid #edf1f5; padding: 9px 2px; }
+.step-case-row strong { font-size: .74rem; color: #43546a; }
+.step-case-row span { font-size: .66rem; color: #7e8da0; }
+.step-notes-wrap label { font-size: .72rem; font-weight: 700; color: #53647a; }
+.step-notes-wrap textarea { font-size: .78rem; }
+.onboarding-step-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid #edf1f5; padding-top: 17px; }
+.onboarding-advance-help { color: #8a96a4; font-size: .68rem; text-align: right; }
+.onboarding-status-chip, .onboarding-result-badge { display: inline-flex; align-items: center; border-radius: 999px; padding: 7px 10px; font-size: .67rem; font-weight: 800; color: #24577f; background: #eaf4fd; }
+.onboarding-result-badge { color: #17633f; background: #eaf7f0; }
+@media (max-width: 991.98px) {
+  .onboarding-layout { grid-template-columns: 1fr; }
+  .onboarding-step-nav-card { position: static; }
+  .onboarding-step-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 575.98px) {
+  .onboarding-step-card { padding: 17px; }
+  .onboarding-step-heading { display: grid; }
+  .onboarding-step-nav { grid-template-columns: 1fr; }
+  .step-info-grid, .step-form-grid { grid-template-columns: 1fr; }
+  .step-form-grid .full-width { grid-column: auto; }
+  .step-count-grid { grid-template-columns: 1fr 1fr; }
+  .onboarding-step-actions { align-items: stretch; flex-direction: column-reverse; }
+  .onboarding-step-actions > * { width: 100%; text-align: center; }
+  .onboarding-advance-help { text-align: left; }
+}
+
+.step-section-title { color: #34465b; font-size: .9rem; font-weight: 750; margin: 0 0 2px; }

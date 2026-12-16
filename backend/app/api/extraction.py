@@ -22,6 +22,19 @@ from app.utils.errors import not_found
 router = APIRouter(prefix="/api/v1/documents", tags=["Document Extraction"])
 
 
+_DOCUMENT_OPERATOR_ROLES = (
+    UserRole.ADMINISTRATOR,
+    UserRole.COMPLIANCE_OFFICER,
+    UserRole.CUSTOMER_ONBOARDING_OFFICER,
+)
+_DOCUMENT_READ_ROLES = (
+    UserRole.ADMINISTRATOR,
+    UserRole.COMPLIANCE_OFFICER,
+    UserRole.REVIEWER,
+    UserRole.CUSTOMER_ONBOARDING_OFFICER,
+)
+
+
 def _service(db: AsyncSession, user: dict[str, Any]) -> AsyncDocumentExtractionService:
     provider = get_extraction_provider()
     tenant_id = UUID(user["tenant_id"])
@@ -35,7 +48,7 @@ def _service(db: AsyncSession, user: dict[str, Any]) -> AsyncDocumentExtractionS
     response_model=APIResponse[DocumentExtractionResponse],
     status_code=status.HTTP_201_CREATED,
     summary="Post document extraction",
-    description="Creates document extraction.",
+    description="Extract structured fields from an uploaded onboarding document.",
 )
 async def extract_document(
     request: Request,
@@ -43,9 +56,7 @@ async def extract_document(
     db: AsyncSession = Depends(get_async_db),
     current_user: dict[str, Any] = Depends(
         require_async_roles(
-            UserRole.ADMINISTRATOR,
-            UserRole.COMPLIANCE_OFFICER,
-            resource_type="document_extraction",
+            *_DOCUMENT_OPERATOR_ROLES, resource_type="document_extraction"
         )
     ),
 ) -> APIResponse[DocumentExtractionResponse]:
@@ -68,18 +79,13 @@ async def extract_document(
     response_model=APIResponse[DocumentExtractionResponse],
     status_code=status.HTTP_200_OK,
     summary="Get document extraction",
-    description="Retrieves document extraction by ID.",
+    description="Retrieves the latest structured extraction by document ID.",
 )
 async def get_document_extraction(
     document_id: UUID,
     db: AsyncSession = Depends(get_async_db),
     current_user: dict[str, Any] = Depends(
-        require_async_roles(
-            UserRole.ADMINISTRATOR,
-            UserRole.COMPLIANCE_OFFICER,
-            UserRole.REVIEWER,
-            resource_type="document_extraction",
-        )
+        require_async_roles(*_DOCUMENT_READ_ROLES, resource_type="document_extraction")
     ),
 ) -> APIResponse[DocumentExtractionResponse]:
     result = await _service(db, current_user).get_latest_result(document_id)

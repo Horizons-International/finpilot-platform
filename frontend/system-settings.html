@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10243a">
+  <title>System Settings | FinPilot</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css"
+        rel="stylesheet"
+        integrity="sha384-yEPZ7jP9S0QKiUQ0m3jjsO4ProIW7wvR9gXkI7JOGa2XVsw53Yke2bsdkBbjmmiX"
+        crossorigin="anonymous">
+  <link href="/static/css/app.css" rel="stylesheet">
+  <link href="/static/css/system-settings.css" rel="stylesheet">
+  <script src="/static/js/api.js" defer></script>
+  <script src="/static/js/auth.js" defer></script>
+  <script src="/static/js/system-settings.js" defer></script>
+</head>
+<body class="app-page" id="system-settings-page">
+  <div class="app-shell">
+    <aside class="app-sidebar d-none d-lg-flex">
+      <a class="brand brand-sidebar" href="/dashboard"><span class="brand-symbol">F</span><span>FinPilot</span></a>
+      <div class="sidebar-label">WORKSPACE</div>
+      <nav class="sidebar-nav" aria-label="Main navigation">
+        <a class="sidebar-link" href="/dashboard"><span class="nav-glyph">⌂</span><span>Overview</span></a>
+        <a class="sidebar-link" href="/customers"><span class="nav-glyph">▤</span><span>Customers</span></a>
+        <a class="sidebar-link" href="/verification"><span class="nav-glyph">✓</span><span>Verification</span></a>
+      </nav>
+      <div class="sidebar-label sidebar-label-spaced">ACCOUNT</div>
+      <nav class="sidebar-nav" aria-label="Account navigation">
+        <a class="sidebar-link" href="/account"><span class="nav-glyph">◉</span><span>My Account</span></a>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="sidebar-environment"><span class="status-dot"></span> API-connected frontend</div>
+        <span class="sidebar-version">FinPilot · System settings</span>
+      </div>
+    </aside>
+
+    <div class="app-main">
+      <header class="app-topbar">
+        <div class="d-flex align-items-center gap-3">
+          <button class="btn btn-outline-secondary btn-sm d-lg-none" type="button"
+                  data-bs-toggle="offcanvas" data-bs-target="#mobile-navigation"
+                  aria-controls="mobile-navigation" aria-label="Open navigation">☰</button>
+          <div><div class="topbar-kicker">FINPILOT WORKSPACE</div><div class="topbar-title">System settings</div></div>
+        </div>
+        <div class="d-flex align-items-center gap-3">
+          <div class="text-end d-none d-sm-block"><div id="user-name" class="user-name">Loading user…</div><div id="user-role" class="user-role">Verifying session</div></div>
+          <div id="user-avatar" class="user-avatar" aria-hidden="true">F</div>
+          <button id="logout-button" class="btn btn-outline-secondary btn-sm" type="button">Sign out</button>
+        </div>
+      </header>
+
+      <div class="offcanvas offcanvas-start mobile-navigation" tabindex="-1" id="mobile-navigation" aria-labelledby="mobile-navigation-label">
+        <div class="offcanvas-header">
+          <a class="brand" href="/dashboard"><span class="brand-symbol">F</span><span>FinPilot</span></a>
+          <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+        </div>
+        <div class="offcanvas-body">
+          <div id="mobile-navigation-label" class="sidebar-label">WORKSPACE</div>
+          <nav class="sidebar-nav" aria-label="Mobile navigation">
+            <a class="sidebar-link" href="/dashboard"><span class="nav-glyph">⌂</span><span>Overview</span></a>
+            <a class="sidebar-link" href="/customers"><span class="nav-glyph">▤</span><span>Customers</span></a>
+            <a class="sidebar-link" href="/verification"><span class="nav-glyph">✓</span><span>Verification</span></a>
+            <a class="sidebar-link" href="/account"><span class="nav-glyph">◉</span><span>My Account</span></a>
+          </nav>
+        </div>
+      </div>
+
+      <main class="workspace-content">
+        <div class="page-heading">
+          <div>
+            <p class="eyebrow">ADMINISTRATION</p>
+            <h1>System settings</h1>
+            <p class="page-subtitle">Manage tenant-level configuration, feature policies and operational limits. Changes are validated by the API and recorded in the audit history.</p>
+          </div>
+          <div class="connection-pill"><span class="status-dot"></span><span id="settings-connection">Connecting…</span></div>
+        </div>
+
+        <div id="settings-alert" class="alert d-none" role="alert" aria-live="polite"></div>
+        <section id="settings-denied" class="content-card d-none" aria-live="polite">
+          <h2 class="h5">Administrator access required</h2>
+          <p class="mb-0 text-secondary">Only tenant Administrators can view or change system configurations.</p>
+          <a href="/dashboard" class="btn btn-outline-primary btn-sm mt-3">Return to workspace</a>
+        </section>
+
+        <div id="settings-workspace" class="d-none">
+          <section class="row g-3 mb-4" aria-label="Configuration summary">
+            <div class="col-12 col-md-4"><article class="settings-stat-card"><span>Total configurations</span><strong id="stat-total">—</strong><small>Tenant-scoped settings</small></article></div>
+            <div class="col-12 col-md-4"><article class="settings-stat-card"><span>Active</span><strong id="stat-active">—</strong><small>Currently available to policy checks</small></article></div>
+            <div class="col-12 col-md-4"><article class="settings-stat-card"><span>Inactive</span><strong id="stat-inactive">—</strong><small>Stored but not active</small></article></div>
+          </section>
+
+          <section class="content-card mb-4" aria-labelledby="branch-fast-track-title">
+            <div class="settings-section-heading">
+              <div>
+                <p class="eyebrow">CUSTOMER ONBOARDING</p>
+                <h2 id="branch-fast-track-title">Branch fast-track onboarding</h2>
+                <p class="text-secondary mb-0">Allow eligible Customer Onboarding Officers to complete low-risk onboarding without waiting for routine Compliance approval.</p>
+              </div>
+              <span id="fast-track-state" class="settings-state-pill">Loading policy…</span>
+            </div>
+            <div class="fast-track-grid mt-4">
+              <div class="fast-track-description">
+                <div class="form-check form-switch settings-switch">
+                  <input class="form-check-input" type="checkbox" role="switch" id="fast-track-enabled">
+                  <label class="form-check-label fw-semibold" for="fast-track-enabled">Enable branch fast-track</label>
+                </div>
+                <p class="small text-secondary mt-2 mb-0">When enabled, the backend still requires approved evidence, current document-authenticity checks, an eligible low-risk assessment, and no unresolved Compliance case. Failed or missing checks block fast-track.</p>
+              </div>
+              <div>
+                <label class="form-label fw-semibold" for="fast-track-max-score">Maximum permitted risk score</label>
+                <div class="d-flex align-items-center gap-3">
+                  <input class="form-range" type="range" id="fast-track-score-range" min="0" max="100" step="1" value="20" aria-label="Maximum permitted risk score slider">
+                  <input class="form-control settings-score-input" type="number" id="fast-track-max-score" min="0" max="100" step="1" value="20" inputmode="numeric">
+                </div>
+                <div class="form-text">Scores above this limit are not eligible for branch fast-track. Set this according to your institution's approved risk policy.</div>
+              </div>
+            </div>
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mt-4 pt-3 border-top">
+              <div class="small text-secondary" id="fast-track-meta">Configuration not loaded.</div>
+              <button class="btn btn-primary" type="button" id="save-fast-track">Save onboarding policy</button>
+            </div>
+          </section>
+
+          <section class="content-card mb-4" aria-labelledby="single-employee-title">
+            <div class="settings-section-heading">
+              <div>
+                <p class="eyebrow">VERIFICATION</p>
+                <h2 id="single-employee-title">Single-employee verification</h2>
+                <p class="text-secondary mb-0">Allow tenant Administrators and Compliance Officers to self-assign eligible verification cases and record the final case decision themselves.</p>
+              </div>
+              <span id="single-employee-state" class="settings-state-pill">Loading policy…</span>
+            </div>
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mt-4 pt-3 border-top">
+              <div>
+                <div class="form-check form-switch settings-switch">
+                  <input class="form-check-input" type="checkbox" role="switch" id="single-employee-enabled">
+                  <label class="form-check-label fw-semibold" for="single-employee-enabled">Enable single-employee verification</label>
+                </div>
+                <p class="small text-secondary mt-2 mb-0">This does not grant final verification decisions to Reviewers or Customer Onboarding Officers. Normal assigned-review processing remains available.</p>
+                <div class="small text-secondary mt-2" id="single-employee-meta">Configuration not loaded.</div>
+              </div>
+              <button class="btn btn-primary" type="button" id="save-single-employee">Save verification policy</button>
+            </div>
+          </section>
+
+          <section class="content-card" aria-labelledby="configuration-list-title">
+            <div class="settings-section-heading mb-3">
+              <div><p class="eyebrow">TENANT CONFIGURATION</p><h2 id="configuration-list-title">All configurations</h2><p class="text-secondary mb-0">Create, edit, activate, deactivate and audit configuration records.</p></div>
+              <button class="btn btn-primary" type="button" id="add-configuration">+ Add configuration</button>
+            </div>
+            <div class="settings-filters">
+              <div><label for="configuration-search" class="form-label">Search</label><input class="form-control" id="configuration-search" type="search" placeholder="Search by key or category"></div>
+              <div><label for="configuration-category-filter" class="form-label">Category</label><select class="form-select" id="configuration-category-filter"><option value="">All categories</option></select></div>
+              <div><label for="configuration-status-filter" class="form-label">Status</label><select class="form-select" id="configuration-status-filter"><option value="">All statuses</option><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option></select></div>
+              <div class="settings-filter-actions"><button class="btn btn-outline-secondary" type="button" id="refresh-configurations">Refresh</button></div>
+            </div>
+            <div class="table-responsive settings-table-wrap">
+              <table class="table align-middle settings-table mb-0">
+                <thead><tr><th>Configuration</th><th>Category</th><th>Status</th><th>Last updated</th><th class="text-end">Actions</th></tr></thead>
+                <tbody id="configuration-rows"><tr><td colspan="5" class="settings-empty">Loading configurations…</td></tr></tbody>
+              </table>
+            </div>
+            <div id="configuration-empty" class="settings-empty d-none"><strong>No configurations found</strong><span>Change the filters or create a configuration.</span></div>
+            <div class="settings-list-footer"><span id="configuration-count">—</span><span>All records are scoped to your authenticated tenant.</span></div>
+          </section>
+        </div>
+
+        <footer class="workspace-footer"><span>FinPilot · System administration</span><span>Configuration changes are audited by the backend.</span></footer>
+      </main>
+    </div>
+  </div>
+
+  <div class="modal fade" id="configuration-modal" tabindex="-1" aria-labelledby="configuration-modal-title" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+      <div class="modal-content settings-modal">
+        <form id="configuration-form">
+          <div class="modal-header"><div><p class="eyebrow mb-1">SYSTEM CONFIGURATION</p><h2 class="modal-title fs-5" id="configuration-modal-title">Add configuration</h2></div><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+          <div class="modal-body">
+            <div id="configuration-form-alert" class="alert alert-danger d-none" role="alert"></div>
+            <div class="row g-3">
+              <div class="col-12 col-md-7"><label class="form-label" for="configuration-key">Configuration key</label><input class="form-control" id="configuration-key" name="key" maxlength="200" placeholder="workflow.customer_onboarding" required><div class="form-text">Use lowercase dot notation, for example <code>workflow.customer_onboarding</code>.</div></div>
+              <div class="col-12 col-md-5"><label class="form-label" for="configuration-category">Category</label><select class="form-select" id="configuration-category" name="category" required></select><div class="form-text">Category cannot be changed after creation.</div></div>
+              <div class="col-12"><label class="form-label" for="configuration-value">Configuration value (JSON object)</label><textarea class="form-control settings-json-editor" id="configuration-value" name="value" rows="10" spellcheck="false" required>{
+  "enabled": false
+}</textarea><div class="form-text">The backend validates the structure and allowed fields for the selected category.</div></div>
+              <div class="col-12" id="configuration-status-field"><label class="form-label" for="configuration-create-status">Initial status</label><select class="form-select" id="configuration-create-status"><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option></select></div>
+            </div>
+          </div>
+          <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button><button type="submit" class="btn btn-primary" id="save-configuration">Save configuration</button></div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal fade" id="configuration-history-modal" tabindex="-1" aria-labelledby="configuration-history-title" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content settings-modal">
+      <div class="modal-header"><div><p class="eyebrow mb-1">AUDIT TRAIL</p><h2 class="modal-title fs-5" id="configuration-history-title">Configuration history</h2><p class="small text-secondary mb-0" id="configuration-history-key"></p></div><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+      <div class="modal-body"><div id="configuration-history-list" class="settings-history-list"><div class="settings-empty">Loading history…</div></div></div>
+      <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Close</button></div>
+    </div></div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js"
+          integrity="sha384-WyOxWvTyr1QaMPfiPJSv76iReVthorl5uWlFtZPyK0IEB0hGzo9y5Bp9mYanr8Bu"
+          crossorigin="anonymous"></script>
+</body>
+</html>

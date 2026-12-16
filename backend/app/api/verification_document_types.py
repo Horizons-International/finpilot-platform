@@ -36,8 +36,7 @@ async def create_verification_document_type(
     db: AsyncSession = Depends(get_async_db),
     current_user: dict[str, Any] = Depends(
         require_async_roles(
-            UserRole.ADMINISTRATOR,
-            resource_type="verification_document_type",
+            UserRole.ADMINISTRATOR, resource_type="verification_document_type"
         )
     ),
 ) -> APIResponse[VerificationDocumentTypeResponse]:
@@ -49,7 +48,6 @@ async def create_verification_document_type(
         ip_address=(request.client.host if request.client else None),
         user_agent=request.headers.get("user-agent"),
     )
-
     return APIResponse(
         success=True,
         message="Verification document type created successfully.",
@@ -62,7 +60,7 @@ async def create_verification_document_type(
     response_model=APIResponse[list[VerificationDocumentTypeResponse]],
     status_code=status.HTTP_200_OK,
     summary="Get verification document types",
-    description="Retrieves all verfication document types.",
+    description="Retrieves all verification document types.",
 )
 async def get_verification_document_types(
     db: AsyncSession = Depends(get_async_db),
@@ -76,13 +74,12 @@ async def get_verification_document_types(
 ) -> APIResponse[list[VerificationDocumentTypeResponse]]:
     service = AsyncVerificationDocumentTypeService(db, UUID(_["tenant_id"]))
     document_types = await service.get_all()
-
     return APIResponse(
         success=True,
         message="Verification document types retrieved successfully.",
         data=[
-            VerificationDocumentTypeResponse.model_validate(document_type)
-            for document_type in document_types
+            VerificationDocumentTypeResponse.model_validate(item)
+            for item in document_types
         ],
     )
 
@@ -91,8 +88,10 @@ async def get_verification_document_types(
     "/active",
     response_model=APIResponse[list[VerificationDocumentTypeResponse]],
     status_code=status.HTTP_200_OK,
-    summary="Get active verfication  document types",
-    description="Retrieves all active verification document types.",
+    summary="Get active verification document types",
+    description=(
+        "Retrieves active document types available to operational onboarding staff."
+    ),
 )
 async def get_active_verification_document_types(
     db: AsyncSession = Depends(get_async_db),
@@ -101,19 +100,19 @@ async def get_active_verification_document_types(
             UserRole.ADMINISTRATOR,
             UserRole.COMPLIANCE_OFFICER,
             UserRole.REVIEWER,
+            UserRole.CUSTOMER_ONBOARDING_OFFICER,
             resource_type="verification_document_type",
         )
     ),
 ) -> APIResponse[list[VerificationDocumentTypeResponse]]:
     service = AsyncVerificationDocumentTypeService(db, UUID(_["tenant_id"]))
     document_types = await service.get_active()
-
     return APIResponse(
         success=True,
         message="Active verification document types retrieved successfully.",
         data=[
-            VerificationDocumentTypeResponse.model_validate(document_type)
-            for document_type in document_types
+            VerificationDocumentTypeResponse.model_validate(item)
+            for item in document_types
         ],
     )
 
@@ -123,7 +122,7 @@ async def get_active_verification_document_types(
     response_model=APIResponse[VerificationDocumentTypeResponse],
     status_code=status.HTTP_200_OK,
     summary="Get verification document type",
-    description="Retrieves verifiaction document type by ID.",
+    description="Retrieves verification document type by ID.",
 )
 async def get_verification_document_type(
     document_type_id: UUID,
@@ -138,7 +137,6 @@ async def get_verification_document_type(
 ) -> APIResponse[VerificationDocumentTypeResponse]:
     service = AsyncVerificationDocumentTypeService(db, UUID(_["tenant_id"]))
     document_type = await service.get_by_id(document_type_id)
-
     return APIResponse(
         success=True,
         message="Verification document type retrieved successfully.",
@@ -160,8 +158,7 @@ async def update_verification_document_type(
     db: AsyncSession = Depends(get_async_db),
     current_user: dict[str, Any] = Depends(
         require_async_roles(
-            UserRole.ADMINISTRATOR,
-            resource_type="verification_document_type",
+            UserRole.ADMINISTRATOR, resource_type="verification_document_type"
         )
     ),
 ) -> APIResponse[VerificationDocumentTypeResponse]:
@@ -174,7 +171,6 @@ async def update_verification_document_type(
         ip_address=(request.client.host if request.client else None),
         user_agent=request.headers.get("user-agent"),
     )
-
     return APIResponse(
         success=True,
         message="Verification document type updated successfully.",

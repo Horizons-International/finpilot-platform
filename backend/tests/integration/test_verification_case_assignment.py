@@ -905,3 +905,96 @@ def test_reassigned_reviewer_loses_review_access(
         404,
         403,
     }
+
+
+def test_single_employee_mode_uses_tenant_configuration(
+    client,
+    db_session,
+    create_test_user,
+    cleanup_test_customers,
+    cleanup_verification_case_assignments,
+    cleanup_notifications,
+    cleanup_system_configurations,
+):
+    manager = create_test_user(
+        email=f"single-mode-manager-{uuid.uuid4()}@example.com",
+        role=UserRole.ADMINISTRATOR,
+    )
+    authenticate_client(client, manager)
+
+    customer_response = create_customer_with_data(
+        client,
+        email=f"single-mode-customer-{uuid.uuid4()}@example.com",
+    )
+    assert customer_response.status_code == 201
+    customer_id = customer_response.json()["data"]["id"]
+
+    case = create_pending_evidence_case(
+        client, db_session, customer_id, uploaded_by=manager
+    )
+    case_id = uuid.UUID(str(case["id"]))
+    assignment_url = (
+        f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/assignment"
+    )
+
+    # No tenant setting means the global feature is off by default.
+    response = client.patch(assignment_url, json={"assigned_to": str(manager.id)})
+    assert response.status_code == 403
+
+    # An INACTIVE tenant setting must remain disabled even when enabled=true.
+    config_response = client.post(
+        "/api/v1/system-configurations",
+        json={
+            "key": "verification.single_employee_mode",
+            "category": "VERIFICATION",
+            "status": "INACTIVE",
+            "value": {"enabled": True},
+        },
+    )
+    assert config_response.status_code == 201, config_response.text
+    configuration_id = config_response.json()["data"]["id"]
+
+    policy_response = client.get("/api/v1/verification-cases/workflow-policy")
+    assert policy_response.status_code == 200
+    assert policy_response.json()["data"]["single_employee_mode_enabled"] is False
+
+    response = client.patch(assignment_url, json={"assigned_to": str(manager.id)})
+    assert response.status_code == 403
+
+    # Activating the tenant setting enables self-assignment and the review flow.
+    activate_response = client.patch(
+        f"/api/v1/system-configurations/{configuration_id}/status",
+        json={"status": "ACTIVE"},
+    )
+    assert activate_response.status_code == 200, activate_response.text
+
+    policy_response = client.get("/api/v1/verification-cases/workflow-policy")
+    assert policy_response.status_code == 200
+    assert policy_response.json()["data"]["single_employee_mode_enabled"] is True
+
+    response = client.patch(assignment_url, json={"assigned_to": str(manager.id)})
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["assigned_to"] == str(manager.id)
+
+    review_base = (
+        f"/api/v1/customers/{customer_id}/verification-cases/{case_id}/reviews"
+    )
+    start_response = client.post(f"{review_base}/start")
+    assert start_response.status_code == 200, start_response.text
+
+    decision_response = client.post(
+        review_base,
+        json={"decision": "APPROVE", "notes": "Single-employee review test."},
+    )
+    assert decision_response.status_code == 201, decision_response.text
+    assert decision_response.json()["data"]["reviewer_id"] == str(manager.id)
+
+    db_session.expire_all()
+    saved_case = (
+        db_session.query(IdentityVerificationCase)
+        .filter(IdentityVerificationCase.id == case_id)
+        .first()
+    )
+    assert saved_case is not None
+    assert saved_case.assigned_to == manager.id
+    assert saved_case.status == VerificationStatus.APPROVED

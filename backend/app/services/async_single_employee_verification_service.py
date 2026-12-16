@@ -6,12 +6,14 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.verification_settings import verification_settings
 from app.models.user import User
 from app.models.verification_case_assignment_history import (
     VerificationCaseAssignmentHistory,
 )
 from app.services.async_notification_service import AsyncNotificationService
+from app.services.async_verification_mode_policy import (
+    is_single_employee_mode_enabled,
+)
 from app.services.async_verification_supporting_service import (
     _AsyncVerificationService,
 )
@@ -46,10 +48,8 @@ class AsyncSingleEmployeeVerificationService(_AsyncVerificationService):
         ip_address: str | None = None,
         user_agent: str | None = None,
     ) -> VerificationCaseAssignmentHistory:
-        ensure_single_employee_manager(
-            actor_role,
-            enabled=verification_settings.VERIFICATION_SINGLE_EMPLOYEE_MODE,
-        )
+        enabled = await is_single_employee_mode_enabled(self.db, self.tenant_id)
+        ensure_single_employee_manager(actor_role, enabled=enabled)
 
         case = await self._require_case(
             customer_id,

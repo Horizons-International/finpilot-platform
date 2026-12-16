@@ -44,7 +44,7 @@ def has_document_type_mismatch(warnings: list[str] | None) -> bool:
     )
 
 
-def synthetic_approval_enabled(environment: str, setting_enabled: bool) -> bool:
+def synthetic_approval_enabled(environment: str, setting_enabled: object) -> bool:
     """Allow fictional samples only with an explicit non-production opt-in."""
     return setting_enabled is True and environment.strip().casefold() in {
         "development",

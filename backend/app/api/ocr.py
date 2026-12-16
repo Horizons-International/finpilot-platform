@@ -20,6 +20,12 @@ from app.utils.errors import not_found
 router = APIRouter(prefix="/api/v1/documents", tags=["OCR"])
 
 
+_DOCUMENT_OPERATOR_ROLES = (
+    UserRole.ADMINISTRATOR,
+    UserRole.CUSTOMER_ONBOARDING_OFFICER,
+)
+
+
 def _service(
     db: AsyncSession,
     user: dict[str, Any],
@@ -39,7 +45,7 @@ def _service(
     response_model=APIResponse[OCRResultResponse],
     status_code=status.HTTP_201_CREATED,
     summary="Create OCR",
-    description="Creates an OCR for a document.",
+    description="Creates OCR for a document uploaded during customer onboarding.",
 )
 async def process_document_ocr(
     request: Request,
@@ -47,7 +53,7 @@ async def process_document_ocr(
     db: AsyncSession = Depends(get_async_db),
     file_service: AsyncFileService = Depends(get_async_file_service),
     current_user: dict[str, Any] = Depends(
-        require_async_roles(UserRole.ADMINISTRATOR, resource_type="OCR")
+        require_async_roles(*_DOCUMENT_OPERATOR_ROLES, resource_type="OCR")
     ),
 ) -> APIResponse[OCRResultResponse]:
     result = await _service(db, current_user, file_service).process_document_by_id(
@@ -69,13 +75,13 @@ async def process_document_ocr(
     response_model=APIResponse[OCRResultResponse],
     status_code=status.HTTP_200_OK,
     summary="Get OCR",
-    description="Retrieve an OCR by document id.",
+    description="Retrieve an OCR result by document ID.",
 )
 async def get_document_ocr(
     document_id: UUID,
     db: AsyncSession = Depends(get_async_db),
     current_user: dict[str, Any] = Depends(
-        require_async_roles(UserRole.ADMINISTRATOR, resource_type="OCR")
+        require_async_roles(*_DOCUMENT_OPERATOR_ROLES, resource_type="OCR")
     ),
 ) -> APIResponse[OCRResultResponse]:
     service = AsyncOCRService(

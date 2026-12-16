@@ -35,6 +35,7 @@ async def create_customer_contact(
     current_user: dict[str, Any] = Depends(
         require_async_roles(
             UserRole.ADMINISTRATOR,
+            UserRole.CUSTOMER_ONBOARDING_OFFICER,
             resource_type="customer",
         )
     ),
@@ -68,6 +69,7 @@ async def get_customer_contacts(
         require_async_roles(
             UserRole.ADMINISTRATOR,
             UserRole.COMPLIANCE_OFFICER,
+            UserRole.CUSTOMER_ONBOARDING_OFFICER,
             resource_type="customer",
         )
     ),
@@ -98,6 +100,7 @@ async def update_customer_contact(
     current_user: dict[str, Any] = Depends(
         require_async_roles(
             UserRole.ADMINISTRATOR,
+            UserRole.CUSTOMER_ONBOARDING_OFFICER,
             resource_type="customer",
         )
     ),

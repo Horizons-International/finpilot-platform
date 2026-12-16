@@ -7,7 +7,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.async_security import require_async_roles
 from app.core.database import get_async_db
 from app.core.responses import APIResponse
-from app.core.verification_settings import verification_settings
 from app.schemas.verification_case_assignment import (
     AssignedVerificationCaseResponse,
     AssignedVerificationCasesResponse,
@@ -17,6 +16,9 @@ from app.schemas.verification_case_assignment import (
 )
 from app.services.async_single_employee_verification_service import (
     AsyncSingleEmployeeVerificationService,
+)
+from app.services.async_verification_mode_policy import (
+    is_single_employee_mode_enabled,
 )
 from app.services.async_verification_supporting_service import (
     AsyncVerificationCaseAssignmentService,
@@ -66,11 +68,12 @@ def _service_for_tenant(
     summary="Get verification workflow policy",
     description=(
         "Returns whether the tenant's current application configuration allows "
-        "an Administrator or Compliance Officer to review a case assigned to "
-        "their own account."
+        "an Administrator or Compliance Officer in a tenant that has enabled "
+        "single-employee verification to review a case assigned to their account."
     ),
 )
 async def get_verification_workflow_policy(
+    db: AsyncSession = Depends(get_async_db),
     current_user: dict[str, Any] = Depends(
         require_async_roles(
             UserRole.ADMINISTRATOR,
@@ -80,15 +83,11 @@ async def get_verification_workflow_policy(
         )
     ),
 ) -> APIResponse[dict[str, bool]]:
-    del current_user  # Role-gated policy read; no tenant data is returned.
+    enabled = await is_single_employee_mode_enabled(db, UUID(current_user["tenant_id"]))
     return APIResponse(
         success=True,
         message="Verification workflow policy retrieved successfully.",
-        data={
-            "single_employee_mode_enabled": (
-                verification_settings.VERIFICATION_SINGLE_EMPLOYEE_MODE
-            )
-        },
+        data={"single_employee_mode_enabled": enabled},
     )
 
 

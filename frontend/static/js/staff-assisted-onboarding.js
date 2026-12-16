@@ -83,7 +83,7 @@
     }
   }
 
-  async function requireAdministrator() {
+  async function requireOnboardingAccess() {
     if (!auth || !auth.hasSession()) {
       window.location.replace("/");
       return false;
@@ -97,8 +97,9 @@
       return false;
     }
 
-    if (normalizeRole(state.user.role) !== "ADMINISTRATOR") {
-      showAlert("page-alert", "Only Administrators can create customer profiles. Your session is valid, but your role does not permit customer creation.", "warning");
+    const role = normalizeRole(state.user.role);
+    if (role !== "ADMINISTRATOR" && role !== "CUSTOMERONBOARDINGOFFICER") {
+      showAlert("page-alert", "Only Administrators and Customer Onboarding Officers can create customer profiles. Your session is valid, but your role does not permit customer onboarding.", "warning");
       const form = byId("customer-profile-form");
       if (form) Array.from(form.elements).forEach(function (control) { control.disabled = true; });
       return false;
@@ -232,6 +233,15 @@
     setStage("workflow");
   }
 
+  async function ensureActiveOnboardingWorkflow() {
+    const workflow = await api.request("/api/v1/customers/onboarding/workflow/initialize", { method: "POST" });
+    if (String(workflow && workflow.status || "").toUpperCase() !== "ACTIVE") {
+      const workflowId = workflow && workflow.id ? " Workflow ID: " + workflow.id + "." : "";
+      throw new Error("The Customer Onboarding workflow is not active. The default workflow has been initialized in DRAFT for administrator review. Review its steps, then activate it with PATCH /api/v1/workflows/{workflow_id}/status and body {\"status\":\"ACTIVE\"}." + workflowId);
+    }
+    return workflow;
+  }
+
   async function startOrLoadWorkflow() {
     hideAlert("workflow-alert");
     const customerId = state.customer.id;
@@ -249,6 +259,7 @@
     }
 
     try {
+      await ensureActiveOnboardingWorkflow();
       state.execution = await api.request(path, { method: "POST", body: { intake_channel: "STAFF_ASSISTED" } });
       renderWorkflow();
       return state.execution;
@@ -276,6 +287,7 @@
     button.disabled = true;
     button.textContent = "Starting…";
     try {
+      await ensureActiveOnboardingWorkflow();
       state.execution = await api.request(
         "/api/v1/customers/" + encodeURIComponent(state.customer.id) + "/onboarding",
         { method: "POST", body: { intake_channel: "STAFF_ASSISTED" } }
@@ -1006,7 +1018,7 @@
     if (logout) logout.addEventListener("click", signOut);
     window.addEventListener("finpilot:session-expired", function () { window.location.replace("/"); });
 
-    if (!await requireAdministrator()) return;
+    if (!await requireOnboardingAccess()) return;
 
     byId("customer-profile-form").addEventListener("submit", createCustomer);
     byId("document-upload-form").addEventListener("submit", uploadDocument);

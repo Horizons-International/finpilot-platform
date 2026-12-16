@@ -9,7 +9,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class VerificationModeSettings(BaseSettings):
-    VERIFICATION_SINGLE_EMPLOYEE_MODE: bool = False
+    # Emergency break-glass switch: disable the feature globally.
+    # Tenant configuration remains the only way to enable it.
+    VERIFICATION_SINGLE_EMPLOYEE_MODE_EMERGENCY_DISABLED: bool = False
 
     model_config = SettingsConfigDict(
         env_file=".env",

@@ -71,6 +71,8 @@ def test_synthetic_approval_is_allowed_only_in_nonproduction_environments() -> N
 
 def test_synthetic_approval_setting_must_be_boolean_true() -> None:
     assert not synthetic_approval_enabled("development", False)
+    assert not synthetic_approval_enabled("development", 1)
+    assert not synthetic_approval_enabled("development", "true")
 
 
 def test_synthetic_approval_setting_defaults_to_disabled() -> None:

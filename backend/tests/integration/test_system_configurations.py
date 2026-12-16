@@ -363,3 +363,26 @@ def test_admin_can_filter_configurations(
 
     assert len(configurations) == 1
     assert configurations[0]["key"] == "sla.rules"
+
+
+def test_verification_configuration_requires_boolean_value(
+    client,
+    create_test_user,
+    cleanup_system_configurations,
+):
+    admin = create_test_user(
+        UserRole.ADMINISTRATOR,
+        "system-config-verification-strict@example.com",
+    )
+    authenticate_client(client, admin)
+
+    response = client.post(
+        "/api/v1/system-configurations",
+        json={
+            "key": "verification.single_employee_mode",
+            "category": "VERIFICATION",
+            "value": {"enabled": "true"},
+        },
+    )
+
+    assert response.status_code == 400

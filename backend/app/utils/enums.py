@@ -183,6 +183,7 @@ class UserRole(str, Enum):
 
     COMPLIANCE_MANAGER = "Compliance Manager"
     COMPLIANCE_OFFICER = "Compliance Officer"
+    CUSTOMER_ONBOARDING_OFFICER = "Customer Onboarding Officer"
     REVIEWER = "Reviewer"
     ANALYST = "Analyst"
     VIEWER = "Viewer"
@@ -481,6 +482,7 @@ class SystemConfigurationCategory(str, Enum):
     SLA = "SLA"
     RISK = "RISK"
     DOCUMENT = "DOCUMENT"
+    VERIFICATION = "VERIFICATION"
 
 
 class SystemConfigurationStatus(str, Enum):

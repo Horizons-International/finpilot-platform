@@ -20,6 +20,19 @@ router = APIRouter(
 )
 
 
+_DOCUMENT_UPLOAD_ROLES = (
+    UserRole.ADMINISTRATOR,
+    UserRole.COMPLIANCE_OFFICER,
+    UserRole.CUSTOMER_ONBOARDING_OFFICER,
+)
+_DOCUMENT_READ_ROLES = (
+    UserRole.ADMINISTRATOR,
+    UserRole.COMPLIANCE_OFFICER,
+    UserRole.REVIEWER,
+    UserRole.CUSTOMER_ONBOARDING_OFFICER,
+)
+
+
 @router.post(
     "",
     response_model=APIResponse[CustomerDocumentResponse],
@@ -34,11 +47,7 @@ async def upload_document(
     document_type_id: UUID = Form(...),
     file: UploadFile = FastAPIFile(...),
     current_user: dict[str, Any] = Depends(
-        require_async_roles(
-            UserRole.ADMINISTRATOR,
-            UserRole.COMPLIANCE_OFFICER,
-            resource_type="customer_document",
-        )
+        require_async_roles(*_DOCUMENT_UPLOAD_ROLES, resource_type="customer_document")
     ),
     service: AsyncDocumentService = Depends(get_async_document_service),
 ) -> APIResponse[CustomerDocumentResponse]:
@@ -70,12 +79,7 @@ async def get_documents(
     customer_id: UUID,
     verification_case_id: UUID,
     _: dict[str, Any] = Depends(
-        require_async_roles(
-            UserRole.ADMINISTRATOR,
-            UserRole.COMPLIANCE_OFFICER,
-            UserRole.REVIEWER,
-            resource_type="customer_document",
-        )
+        require_async_roles(*_DOCUMENT_READ_ROLES, resource_type="customer_document")
     ),
     service: AsyncDocumentService = Depends(get_async_document_service),
 ) -> APIResponse[CustomerDocumentListResponse]:
@@ -108,12 +112,7 @@ async def get_document(
     verification_case_id: UUID,
     document_id: UUID,
     _: dict[str, Any] = Depends(
-        require_async_roles(
-            UserRole.ADMINISTRATOR,
-            UserRole.COMPLIANCE_OFFICER,
-            UserRole.REVIEWER,
-            resource_type="customer_document",
-        )
+        require_async_roles(*_DOCUMENT_READ_ROLES, resource_type="customer_document")
     ),
     service: AsyncDocumentService = Depends(get_async_document_service),
 ) -> APIResponse[CustomerDocumentResponse]:

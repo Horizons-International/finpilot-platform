@@ -18,8 +18,9 @@ def ensure_single_employee_manager(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=(
-                "Single-employee verification is disabled. Assign this case to a "
-                "Reviewer, or enable VERIFICATION_SINGLE_EMPLOYEE_MODE in the backend."
+                "Single-employee verification is not enabled for this tenant. "
+                "Assign this case to a Reviewer or ask a tenant Administrator "
+                "to enable the tenant verification setting."
             ),
         )
 
