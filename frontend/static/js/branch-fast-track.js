@@ -15,6 +15,7 @@
     fraudCheckComplete: false,
     fraudCheckResults: [],
     fraudCheckError: null,
+    exceptionEscalationCreated: false,
     busy: false,
   };
 
@@ -106,21 +107,40 @@
     panel.id = "branch-fast-track-panel";
     panel.className = "vfy-action-section d-none";
     panel.innerHTML = `
-      <h4>Branch fast-track onboarding</h4>
-      <p class="vfy-help-text">A branch officer can complete eligible low-risk onboarding without waiting for a separate Compliance step. The API checks the evidence, risk score, customer status and unresolved compliance cases again before finalizing.</p>
-      <div class="d-flex flex-wrap gap-2 align-items-center mt-2">
-        <button id="branch-fast-track-fraud-check" class="btn btn-outline-primary" type="button">Run document authenticity checks</button>
-        <span id="branch-fast-track-fraud-result" class="small" aria-live="polite"></span>
+      <h4>Independent onboarding completion and exception handling</h4>
+      <div id="branch-fast-track-controls">
+        <p class="vfy-help-text">For eligible low-risk customers, the onboarding officer can complete the remaining steps here. The API rechecks approved evidence, authenticity results, risk and compliance status before finalizing.</p>
+        <div class="d-flex flex-wrap gap-2 align-items-center mt-2">
+          <button id="branch-fast-track-fraud-check" class="btn btn-outline-primary" type="button">Run document authenticity checks</button>
+          <span id="branch-fast-track-fraud-result" class="small" aria-live="polite"></span>
+        </div>
+        <div class="alert alert-info py-2 small mt-3" id="branch-fast-track-factor-help" role="status"></div>
+        <label class="form-label" for="branch-fast-track-risk-factors">Customer risk assessment factors (JSON)</label>
+        <textarea id="branch-fast-track-risk-factors" class="form-control font-monospace" rows="5" spellcheck="false" aria-describedby="branch-fast-track-factor-help"></textarea>
+        <button id="branch-fast-track-assess" class="btn btn-outline-primary mt-2" type="button">Calculate risk assessment</button>
+        <div id="branch-fast-track-risk-result" class="small mt-2" aria-live="polite"></div>
+        <hr>
+        <label class="form-label" for="branch-fast-track-notes">Onboarding decision notes</label>
+        <textarea id="branch-fast-track-notes" class="form-control" rows="3" maxlength="2000" minlength="10" placeholder="Record the checks you completed and why the application qualifies for independent completion."></textarea>
+        <button id="branch-fast-track-complete" class="btn btn-primary mt-3" type="button" disabled>Complete independent onboarding</button>
       </div>
-      <div class="alert alert-info py-2 small mt-3" id="branch-fast-track-factor-help" role="status"></div>
-      <label class="form-label" for="branch-fast-track-risk-factors">Customer risk assessment factors (JSON)</label>
-      <textarea id="branch-fast-track-risk-factors" class="form-control font-monospace" rows="5" spellcheck="false" aria-describedby="branch-fast-track-factor-help"></textarea>
-      <button id="branch-fast-track-assess" class="btn btn-outline-primary mt-2" type="button">Calculate risk assessment</button>
-      <div id="branch-fast-track-risk-result" class="small mt-2" aria-live="polite"></div>
       <hr>
-      <label class="form-label" for="branch-fast-track-notes">Onboarding decision notes</label>
-      <textarea id="branch-fast-track-notes" class="form-control" rows="3" maxlength="2000" minlength="10" placeholder="Record the checks you completed and why the application qualifies for fast-track processing."></textarea>
-      <button id="branch-fast-track-complete" class="btn btn-primary mt-3" type="button" disabled>Complete branch onboarding</button>
+      <h5>Send an exception for review</h5>
+      <p class="vfy-help-text">Use this when identity evidence needs independent assessment or a compliance concern is present. Identity exceptions are assigned to an active Reviewer. Fraud, possible sanctions, elevated-risk and source-of-funds exceptions also create a Compliance case and notify active Compliance Officers. The customer remains unverified while the case is awaiting review.</p>
+      <label class="form-label" for="branch-fast-track-escalation-type">Exception category</label>
+      <select id="branch-fast-track-escalation-type" class="form-select">
+        <option value="IDENTITY_DOCUMENT_MISMATCH">Identity document mismatch — Reviewer</option>
+        <option value="UNCLEAR_IDENTITY_VERIFICATION">Unclear identity verification — Reviewer</option>
+        <option value="SUSPECTED_DOCUMENT_FRAUD">Suspected document fraud — Reviewer and Compliance</option>
+        <option value="POSSIBLE_SANCTIONS_MATCH">Possible sanctions match — Reviewer and Compliance</option>
+        <option value="HIGH_RISK_CUSTOMER">High-risk customer — Reviewer and Compliance</option>
+        <option value="UNUSUAL_SOURCE_OF_FUNDS">Unusual source of funds — Reviewer and Compliance</option>
+      </select>
+      <label class="form-label mt-2" for="branch-fast-track-escalation-reason">Reason for escalation</label>
+      <textarea id="branch-fast-track-escalation-reason" class="form-control" rows="3" maxlength="2000" minlength="10" placeholder="Describe the exception and what needs to be reviewed. Avoid unnecessary sensitive details."></textarea>
+      <p class="small text-secondary mt-2 mb-0">Missing or incomplete information should be corrected by the onboarding officer before escalation.</p>
+      <button id="branch-fast-track-escalate" class="btn btn-outline-primary mt-2" type="button" disabled>Send for Review</button>
+      <div id="branch-fast-track-escalation-message" class="small mt-2" aria-live="polite"></div>
       <div id="branch-fast-track-message" class="small mt-3" aria-live="polite"></div>`;
     const evidencePanel = $("#case-evidence-panel");
     if (evidencePanel) evidencePanel.insertAdjacentElement("afterend", panel);
@@ -128,6 +148,10 @@
     $("#branch-fast-track-fraud-check").addEventListener("click", runDocumentFraudChecks);
     $("#branch-fast-track-assess").addEventListener("click", assessRisk);
     $("#branch-fast-track-complete").addEventListener("click", completeFastTrack);
+    $("#branch-fast-track-escalate").addEventListener("click", sendForReview);
+    $("#branch-fast-track-escalation-reason").addEventListener(
+      "input", updateEscalationButton
+    );
   }
 
   function setMessage(message, kind = "muted") {
@@ -135,6 +159,22 @@
     if (!target) return;
     target.className = `small mt-3 text-${kind}`;
     target.textContent = message;
+  }
+
+  function setEscalationMessage(message, kind = "muted") {
+    const target = $("#branch-fast-track-escalation-message");
+    if (!target) return;
+    target.className = `small mt-2 text-${kind}`;
+    target.textContent = message;
+  }
+
+  function updateEscalationButton() {
+    const button = $("#branch-fast-track-escalate");
+    const reason = $("#branch-fast-track-escalation-reason")?.value.trim() || "";
+    if (button) {
+      button.disabled = state.busy || state.exceptionEscalationCreated
+        || reason.length < 10 || !state.customerId || !state.caseId;
+    }
   }
 
   function assessmentIsEligible() {
@@ -164,7 +204,7 @@
     const keys = state.riskFactorKeys;
     help.textContent = keys.length
       ? `Enter a value for every configured factor key: ${keys.join(", ")}. Keys must match exactly. The server applies the tenant's active rules; you cannot change the scoring rules.`
-      : "No active customer risk-scoring rules are configured. An Administrator must configure the rules and thresholds before this tenant can use fast-track.";
+      : "No active customer risk-scoring rules are configured. An Administrator must configure the rules and thresholds before this tenant can use independent completion.";
     if (!textarea.value.trim() && keys.length) {
       textarea.value = JSON.stringify(Object.fromEntries(keys.map((key) => [key, null])), null, 2);
     }
@@ -179,18 +219,30 @@
       panel.classList.add("d-none");
       return;
     }
+
+    panel.classList.remove("d-none");
+    const fastTrackControls = $("#branch-fast-track-controls");
+    updateEscalationButton();
+
     try {
       const policy = await apiRequest(`${API_ROOT}/onboarding/branch-fast-track/policy`);
       state.enabled = policy?.enabled === true;
-      state.maxRiskScore = Number.isInteger(policy?.max_risk_score) ? policy.max_risk_score : null;
+      state.maxRiskScore = Number.isInteger(policy?.max_risk_score)
+        ? policy.max_risk_score : null;
       state.riskFactorKeys = Array.isArray(policy?.risk_factor_keys)
         ? policy.risk_factor_keys.filter((key) => typeof key === "string")
         : [];
       renderRiskTemplate();
 
-      panel.classList.toggle("d-none", !state.enabled);
+      if (fastTrackControls) {
+        fastTrackControls.classList.toggle("d-none", !state.enabled);
+      }
+      updateEscalationButton();
       if (!state.enabled) {
-        setMessage("Branch fast-track is unavailable. Check the tenant setting and active risk-scoring rules.", "warning");
+        setMessage(
+          "Independent onboarding completion is not enabled for this tenant. You can still send identity and compliance exceptions for review.",
+          "warning"
+        );
         return;
       }
 
@@ -215,24 +267,31 @@
       if (!state.riskFactorKeys.length) {
         setMessage("The tenant needs active risk-scoring rules before this path can be used.", "warning");
       } else if (!evidenceReady) {
-        setMessage("Complete and approve the document extraction reviews before fast-track completion.", "warning");
+        setMessage("Complete and approve the document extraction reviews before independent completion.", "warning");
       } else if (state.fraudCheckError) {
         setMessage(state.fraudCheckError, "danger");
       } else if (state.fraudCheckResults.length && !state.fraudCheckComplete) {
-        setMessage("One or more documents are flagged for manual review. Route the application to Compliance.", "warning");
+        setMessage("A document check requires manual review. Send the case to a Reviewer or raise a Compliance case below.", "warning");
       } else if (!state.fraudCheckComplete) {
         setMessage("Run document authenticity checks before calculating risk or completing onboarding.", "muted");
       } else if (!state.riskAssessment) {
         setMessage("Run the customer risk assessment before completing onboarding.", "muted");
       } else if (!assessmentIsEligible()) {
-        setMessage("This customer does not meet the configured low-risk threshold. Route the application to Compliance.", "warning");
+        setMessage("This customer does not meet the configured low-risk threshold. Send this exception for review below.", "warning");
       } else {
-        setMessage(`Fast-track is enabled. Maximum permitted risk score: ${state.maxRiskScore}. The API will recheck all requirements before completion.`, "success");
+        setMessage(`Independent completion is enabled. Maximum permitted risk score: ${state.maxRiskScore}. The API will recheck eligibility before finalizing.`, "success");
       }
     } catch (error) {
-      panel.classList.add("d-none");
-      console.warn("Branch fast-track controls were not initialized:", error.message);
+      state.enabled = false;
+      if (fastTrackControls) fastTrackControls.classList.add("d-none");
+      panel.classList.remove("d-none");
+      setMessage(
+        "Independent onboarding completion policy could not be loaded. You can still send the verification case to a Reviewer or raise a Compliance case below.",
+        "warning"
+      );
+      console.warn("Independent onboarding controls were not initialized:", error.message);
     }
+    updateEscalationButton();
   }
 
   async function runDocumentFraudChecks() {
@@ -264,7 +323,7 @@
       if (state.fraudCheckComplete) {
         setMessage("Document checks passed. Continue with the customer risk assessment.", "success");
       } else {
-        setMessage("One or more documents require manual review. This application must be routed to Compliance.", "warning");
+        setMessage("One or more documents require manual review. Send the case to a Reviewer or raise a Compliance case using the exception actions below.", "warning");
         state.riskAssessment = null;
       }
     } catch (error) {
@@ -335,6 +394,52 @@
     await refreshPanel();
   }
 
+  async function sendForReview() {
+    if (state.busy || !state.customerId || !state.caseId) return;
+    const reason = $("#branch-fast-track-escalation-reason")?.value.trim() || "";
+    if (reason.length < 10) {
+      setEscalationMessage("Enter at least 10 characters describing the exception.", "warning");
+      return;
+    }
+
+    const button = $("#branch-fast-track-escalate");
+    state.busy = true;
+    button.disabled = true;
+    button.textContent = "Sending for review…";
+    setEscalationMessage("Assigning the identity case to an active Reviewer and creating any required Compliance case…", "muted");
+    try {
+      const result = await apiRequest(
+        `${API_ROOT}/customers/${encodeURIComponent(state.customerId)}/onboarding/branch-fast-track/escalate`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            verification_case_id: state.caseId,
+            exception_type: $("#branch-fast-track-escalation-type").value,
+            reason,
+          }),
+        }
+      );
+      state.exceptionEscalationCreated = true;
+      const complianceMessage = result?.compliance_case_id
+        ? ` Compliance case ${result.compliance_case_id} was created; ${Number(result.notified_compliance_users || 0)} active Compliance Officer(s) notified.`
+        : "";
+      setEscalationMessage(
+        `Verification case ${result?.verification_case_id || state.caseId} was assigned to Reviewer ${result?.assigned_reviewer_id || ""}.${complianceMessage} The customer remains unverified while review is pending.`,
+        "success"
+      );
+      button.textContent = "Sent for Review";
+      button.disabled = true;
+      setMessage("This onboarding remains open. The onboarding officer can resume after the review decision is recorded.", "warning");
+    } catch (error) {
+      setEscalationMessage(error.message, "danger");
+      button.disabled = false;
+      button.textContent = "Send for Review";
+    } finally {
+      state.busy = false;
+      updateEscalationButton();
+    }
+  }
+
   async function completeFastTrack() {
     if (state.busy || !state.enabled || !state.customerId || !state.caseId) return;
     if (!state.fraudCheckComplete) {
@@ -366,7 +471,7 @@
       setMessage(error.message, "danger");
       state.busy = false;
       button.disabled = false;
-      button.textContent = "Complete branch onboarding";
+      button.textContent = "Complete independent onboarding";
     }
   }
 
@@ -381,8 +486,16 @@
       const subtitleTarget = $("#detail-case-subtitle");
       const detailObserver = new MutationObserver(refreshPanel);
       const subtitleObserver = new MutationObserver(() => {
-        state.caseId = caseIdFromHeading() || state.caseId;
+        const nextCaseId = caseIdFromHeading() || state.caseId;
+        if (nextCaseId !== state.caseId) {
+          state.exceptionEscalationCreated = false;
+          const reasonField = $("#branch-fast-track-escalation-reason");
+          if (reasonField) reasonField.value = "";
+          setEscalationMessage("");
+        }
+        state.caseId = nextCaseId;
         resetRiskAssessment();
+        updateEscalationButton();
         refreshPanel();
       });
       if (detailTarget) detailObserver.observe(detailTarget, {
@@ -403,6 +516,8 @@
         const selected = target.closest("[data-select-customer]");
         const opened = target.closest("[data-open-case]");
         const queued = target.closest("[data-open-queue-case]");
+        const previousCustomerId = state.customerId;
+        const previousCaseId = state.caseId;
         if (selected) {
           state.customerId = selected.dataset.selectCustomer || state.customerId;
           state.caseId = null;
@@ -417,12 +532,18 @@
           state.caseId = queued.dataset.caseId || state.caseId;
           resetRiskAssessment();
         }
+        if (state.customerId !== previousCustomerId || state.caseId !== previousCaseId) {
+          state.exceptionEscalationCreated = false;
+          const reasonField = $("#branch-fast-track-escalation-reason");
+          if (reasonField) reasonField.value = "";
+          setEscalationMessage("");
+        }
         if (selected || opened || queued) window.setTimeout(refreshPanel, 150);
       }, true);
       state.caseId = caseIdFromHeading();
       await refreshPanel();
     } catch (error) {
-      console.warn("Branch fast-track controls were not initialized:", error.message);
+      console.warn("Independent onboarding controls were not initialized:", error.message);
     }
   }
 

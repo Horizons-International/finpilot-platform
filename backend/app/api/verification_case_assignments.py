@@ -2,17 +2,20 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.async_security import require_async_roles
 from app.core.database import get_async_db
 from app.core.responses import APIResponse
+from app.models.user import User
 from app.schemas.verification_case_assignment import (
     AssignedVerificationCaseResponse,
     AssignedVerificationCasesResponse,
     VerificationCaseAssignmentHistoryResponse,
     VerificationCaseAssignmentRequest,
     VerificationCaseAssignmentResponse,
+    VerificationReviewerOption,
 )
 from app.services.async_single_employee_verification_service import (
     AsyncSingleEmployeeVerificationService,
@@ -24,7 +27,7 @@ from app.services.async_verification_supporting_service import (
     AsyncVerificationCaseAssignmentService,
 )
 from app.services.verification_case_evidence import require_case_documents_approved
-from app.utils.enums import UserRole
+from app.utils.enums import UserRole, UserStatus
 from app.utils.errors import unauthorized
 
 router = APIRouter(
@@ -58,6 +61,42 @@ def _service_for_tenant(
     return AsyncVerificationCaseAssignmentService(
         db,
         tenant_id=UUID(current_user["tenant_id"]),
+    )
+
+
+@router.get(
+    "/verification-cases/reviewers",
+    response_model=APIResponse[list[VerificationReviewerOption]],
+    status_code=status.HTTP_200_OK,
+    summary="List active reviewers available for verification assignment",
+)
+async def list_verification_reviewers(
+    db: AsyncSession = Depends(get_async_db),
+    current_user: dict[str, Any] = Depends(
+        require_async_roles(
+            UserRole.ADMINISTRATOR,
+            UserRole.COMPLIANCE_OFFICER,
+            resource_type="verification_case",
+        )
+    ),
+) -> APIResponse[list[VerificationReviewerOption]]:
+    tenant_id = UUID(current_user["tenant_id"])
+    reviewers_result = await db.scalars(
+        select(User)
+        .where(
+            User.tenant_id == tenant_id,
+            User.role == UserRole.REVIEWER.value,
+            User.status == UserStatus.ACTIVE,
+            User.is_deleted.is_(False),
+            User.is_platform_admin.is_(False),
+        )
+        .order_by(User.last_name.asc(), User.first_name.asc(), User.email.asc())
+    )
+    reviewers = list(reviewers_result.all())
+    return APIResponse(
+        success=True,
+        message="Active verification reviewers retrieved successfully.",
+        data=[VerificationReviewerOption.model_validate(item) for item in reviewers],
     )
 
 
@@ -118,7 +157,9 @@ async def assign_verification_case(
     ),
 ) -> APIResponse[VerificationCaseAssignmentResponse]:
     user_id, email = _get_authenticated_user(current_user)
+    actor_role = UserRole(current_user["role"])
     tenant_id = UUID(current_user["tenant_id"])
+
     # Prevent draft cases, missing documents, and unfinished/rejected extraction
     # reviews from being placed in a reviewer's workload queue.
     await require_case_documents_approved(
@@ -136,7 +177,7 @@ async def assign_verification_case(
             customer_id=customer_id,
             verification_case_id=verification_case_id,
             actor_id=user_id,
-            actor_role=UserRole(current_user["role"]),
+            actor_role=actor_role,
             actor_email=email,
             ip_address=ip_address,
             user_agent=user_agent,

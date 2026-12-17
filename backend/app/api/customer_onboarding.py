@@ -437,7 +437,9 @@ async def advance_onboarding(
     current_user: dict = Depends(require_customer_onboarding_operator),
 ) -> APIResponse[WorkflowExecutionResponse]:
     ip_address, user_agent = _request_metadata(request)
-    execution = await _service(db, current_user).advance(
+    service = _service(db, current_user)
+
+    execution = await service.advance(
         customer_id=customer_id,
         user_id=UUID(current_user["sub"]),
         email=current_user["email"],

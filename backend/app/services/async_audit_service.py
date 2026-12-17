@@ -43,7 +43,13 @@ class AsyncAuditService:
         user_agent: str | None = None,
         resource_type: str | None = None,
         resource_id: UUID | None = None,
+        extra_metadata: dict[str, Any] | None = None,
     ) -> AuditLog:
+        """Record an audit event without committing the caller's transaction.
+
+        ``extra_metadata`` is nested separately from standard request metadata so
+        callers can attach a stable correlation ID without overwriting audit fields.
+        """
         tenant_id = self.db.info.get("tenant_id")
         if tenant_id is not None and not isinstance(tenant_id, UUID):
             raise ValueError("Audit tenant context must be a UUID.")
@@ -60,15 +66,16 @@ class AsyncAuditService:
         )
         self.db.add(audit_log)
 
-        metadata: dict[str, Any] = sanitize_audit_metadata(
-            {
-                "legacy_event_type": event_type.value,
-                "email": email,
-                "ip_address": ip_address,
-                "user_agent": user_agent,
-                "request_id": self.db.info.get("request_id"),
-            }
-        )
+        metadata_payload: dict[str, Any] = {
+            "legacy_event_type": event_type.value,
+            "email": email,
+            "ip_address": ip_address,
+            "user_agent": user_agent,
+            "request_id": self.db.info.get("request_id"),
+        }
+        if extra_metadata:
+            metadata_payload["extra_metadata"] = extra_metadata
+        metadata: dict[str, Any] = sanitize_audit_metadata(metadata_payload)
 
         if tenant_id is None:
             # The tenant guard permits global AuditLog/SecurityEvent ORM writes,

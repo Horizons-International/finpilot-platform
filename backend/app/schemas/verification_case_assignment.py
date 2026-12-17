@@ -43,3 +43,12 @@ class AssignedVerificationCaseResponse(BaseModel):
 class AssignedVerificationCasesResponse(BaseModel):
     total: int
     cases: list[AssignedVerificationCaseResponse]
+
+
+class VerificationReviewerOption(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    first_name: str
+    last_name: str
+    email: str

@@ -41,3 +41,6 @@ class DocumentReviewResponse(BaseModel):
     ocr_result: ReviewOCRResponse
     extraction: ExtractionReviewResponse
     customer: CustomerResponse
+    # Reflects the server-side environment guard and explicit opt-in. The
+    # backend still enforces this independently when the approve endpoint runs.
+    synthetic_approval_enabled: bool = False

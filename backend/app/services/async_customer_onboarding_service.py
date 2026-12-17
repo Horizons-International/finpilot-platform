@@ -22,6 +22,9 @@ from app.schemas.workflow import (
     WorkflowExecutionResponse,
 )
 from app.services.async_workflow_service import AsyncWorkflowService
+from app.services.customer_onboarding_workflow_roles import (
+    align_standard_customer_onboarding_roles,
+)
 from app.utils.enums import (
     AuditEventType,
     UserRole,
@@ -228,6 +231,19 @@ class AsyncCustomerOnboardingService:
     ) -> WorkflowExecution:
         await self._require_customer(customer_id)
         workflow = await self._workflow()
+
+        # Keep direct service callers in sync with the canonical onboarding
+        # role assignments before WorkflowStepExecution snapshots are created.
+        workflow = await align_standard_customer_onboarding_roles(
+            self.db,
+            tenant_id=self.tenant_id,
+            workflow_id=workflow.id,
+            user_id=user_id,
+            email=email,
+            ip_address=ip_address,
+            user_agent=user_agent,
+        )
+
         current = await self._execution(customer_id, active_only=True)
         if current is not None:
             if current.status == WorkflowExecutionStatus.FAILED:

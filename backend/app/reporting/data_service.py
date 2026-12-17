@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
 from typing import Any, cast
@@ -179,11 +180,10 @@ class ReportingDataService:
     ) -> ReportTable:
         statement = self._customer_statement(filters)
 
-        records = self.db.execute(
-            statement.order_by(
-                Customer.created_at.desc(),
-            ),
-        ).all()
+        records = cast(
+            Sequence[tuple[Customer, CustomerRiskProfile | None]],
+            self.db.execute(statement.order_by(Customer.created_at.desc())).all(),
+        )
 
         rows = [
             [
@@ -320,19 +320,26 @@ class ReportingDataService:
     ) -> ReportTable:
         statement = self._verification_statement(filters)
 
-        records = self.db.execute(
-            statement.order_by(
-                IdentityVerificationCase.created_at.desc(),
-            ),
-        ).all()
+        records = cast(
+            Sequence[
+                tuple[
+                    IdentityVerificationCase,
+                    Customer,
+                    CustomerRiskProfile | None,
+                ]
+            ],
+            self.db.execute(
+                statement.order_by(IdentityVerificationCase.created_at.desc())
+            ).all(),
+        )
 
         rows = [
             [
                 verification_case.id,
                 verification_case.customer_id,
-                (f"{customer.first_name} {customer.last_name}"),
+                f"{customer.first_name} {customer.last_name}",
                 customer.country_of_residence,
-                (risk_profile.risk_level.value if risk_profile is not None else None),
+                risk_profile.risk_level.value if risk_profile is not None else None,
                 verification_case.verification_type.value,
                 verification_case.status.value,
                 verification_case.assigned_to,
@@ -452,19 +459,24 @@ class ReportingDataService:
     ) -> ReportTable:
         statement = self._compliance_statement(filters)
 
-        records = self.db.execute(
-            statement.order_by(
-                ComplianceCase.created_at.desc(),
-            ),
-        ).all()
+        records = cast(
+            Sequence[
+                tuple[
+                    ComplianceCase,
+                    Customer,
+                    CustomerRiskProfile | None,
+                ]
+            ],
+            self.db.execute(statement.order_by(ComplianceCase.created_at.desc())).all(),
+        )
 
         rows = [
             [
                 compliance_case.id,
                 compliance_case.customer_id,
-                (f"{customer.first_name} {customer.last_name}"),
+                f"{customer.first_name} {customer.last_name}",
                 customer.country_of_residence,
-                (risk_profile.risk_level.value if risk_profile is not None else None),
+                risk_profile.risk_level.value if risk_profile is not None else None,
                 compliance_case.case_type.value,
                 compliance_case.priority.value,
                 compliance_case.status.value,
@@ -622,11 +634,12 @@ class ReportingDataService:
 
         workflow_statement = self._workflow_statement(filters)
 
-        workflow_records = self.db.execute(
-            workflow_statement.order_by(
-                WorkflowExecution.started_at.desc(),
-            ),
-        ).all()
+        workflow_records = cast(
+            Sequence[tuple[WorkflowExecution, Workflow]],
+            self.db.execute(
+                workflow_statement.order_by(WorkflowExecution.started_at.desc())
+            ).all(),
+        )
 
         rows: list[list[Any]] = []
 

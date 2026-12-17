@@ -1,5 +1,21 @@
-from app.utils.enums import UserRole
-from tests.helpers import authenticate_client, create_customer_with_data
+from uuid import UUID
+
+from app.models.document_extraction import DocumentExtraction
+from app.models.ocr_result import OCRResult
+from app.models.verification_document_type import VerificationDocumentType
+from app.utils.enums import (
+    ExtractionReviewStatus,
+    ExtractionStatus,
+    OCRProcessingStatus,
+    UserRole,
+)
+from tests.helpers import (
+    authenticate_client,
+    create_customer_with_data,
+    create_verification_case,
+    get_passport_document_type,
+    upload_document,
+)
 
 
 def test_customer_onboarding_can_start(
@@ -46,9 +62,11 @@ def test_customer_onboarding_can_start(
 
 def test_customer_onboarding_steps_execute_in_order(
     client,
+    db_session,
     create_test_user,
     cleanup_test_customers,
     cleanup_workflow_executions,
+    cleanup_test_files,
 ):
     admin = create_test_user(
         email="onboarding-order-admin@example.com",
@@ -58,6 +76,11 @@ def test_customer_onboarding_steps_execute_in_order(
     authenticate_client(
         client,
         admin,
+    )
+
+    reviewer = create_test_user(
+        email="onboarding-order-reviewer@example.com",
+        role=UserRole.REVIEWER,
     )
 
     customer = create_customer_with_data(
@@ -73,6 +96,16 @@ def test_customer_onboarding_steps_execute_in_order(
 
     assert start_response.status_code == 200
 
+    start_data = start_response.json()["data"]
+
+    initial_step = next(
+        step
+        for step in start_data["step_executions"]
+        if step["status"] == "IN_PROGRESS"
+    )
+
+    assert initial_step["step_name"] == "Create Account"
+
     expected_steps = [
         "Customer Information",
         "Address Collection",
@@ -83,15 +116,216 @@ def test_customer_onboarding_steps_execute_in_order(
     ]
 
     for expected_step in expected_steps:
+        if expected_step == "Document Upload":
+            address_response = client.post(
+                f"/api/v1/customers/{customer_id}/addresses",
+                json={
+                    "address_line_1": "123 Main Street",
+                    "city": "Khartoum",
+                    "country": "SD",
+                    "address_type": "residential",
+                    "is_primary": True,
+                },
+            )
+            assert address_response.status_code == 201, address_response.text
+
+        if expected_step == "Identity Verification":
+            # Create verification cases.
+            identity_case = create_verification_case(
+                client,
+                customer_id,
+                verification_type="IDENTITY",
+            )
+
+            address_case = create_verification_case(
+                client,
+                customer_id,
+                verification_type="ADDRESS",
+            )
+
+            # Retrieve document types.
+            passport_type = get_passport_document_type(db_session)
+
+            proof_of_address_type = (
+                db_session.query(VerificationDocumentType)
+                .filter(
+                    VerificationDocumentType.name == "Proof of Address",
+                    VerificationDocumentType.is_active.is_(True),
+                )
+                .first()
+            )
+
+            assert proof_of_address_type is not None
+
+            # Upload identity document.
+            identity_upload = upload_document(
+                client,
+                customer_id,
+                identity_case["id"],
+                passport_type.id,
+                filename="passport.png",
+                content_type="image/png",
+                content=b"\x89PNG\r\n\x1a\n test passport",
+            )
+
+            assert identity_upload.status_code == 201, identity_upload.text
+            cleanup_test_files(identity_upload.json()["data"]["file_reference"])
+
+            # Upload proof of address.
+            address_upload = upload_document(
+                client,
+                customer_id,
+                address_case["id"],
+                proof_of_address_type.id,
+                filename="proof-of-address.png",
+                content_type="image/png",
+                content=b"\x89PNG\r\n\x1a\n test proof of address",
+            )
+
+            assert address_upload.status_code == 201, address_upload.text
+            cleanup_test_files(address_upload.json()["data"]["file_reference"])
+
+            # Prepare completed OCR and extraction results for both documents.
+            uploaded_documents = [
+                (
+                    identity_upload,
+                    "Passport Number: TEST-PASSPORT-001. Identity document.",
+                ),
+                (
+                    address_upload,
+                    "Proof of Address: 123 Main Street, Khartoum, Sudan.",
+                ),
+            ]
+
+            document_ids = []
+
+            for upload_response, extracted_text in uploaded_documents:
+                document_id = UUID(upload_response.json()["data"]["id"])
+                document_ids.append(document_id)
+
+                ocr_result = OCRResult(
+                    tenant_id=admin.tenant_id,
+                    document_id=document_id,
+                    provider_name="pytest",
+                    extracted_text=extracted_text,
+                    status=OCRProcessingStatus.COMPLETED,
+                )
+
+                db_session.add(ocr_result)
+                db_session.flush()
+
+                extraction = DocumentExtraction(
+                    tenant_id=admin.tenant_id,
+                    document_id=document_id,
+                    ocr_result_id=ocr_result.id,
+                    provider_name="pytest",
+                    status=ExtractionStatus.COMPLETED,
+                    review_status=ExtractionReviewStatus.PENDING_REVIEW,
+                    document_number="TEST-ONBOARDING-DOCUMENT",
+                    address="123 Main Street, Khartoum, Sudan",
+                )
+
+                db_session.add(extraction)
+
+            db_session.commit()
+
+            # Approve both documents through the API.
+            for document_id in document_ids:
+                approval_response = client.post(
+                    f"/api/v1/documents/{document_id}/review/approve",
+                )
+
+                assert approval_response.status_code == 200, approval_response.text
+
+                assert (
+                    approval_response.json()["data"]["review_status"]
+                    == ExtractionReviewStatus.APPROVED.value
+                )
+
+            # Move both verification cases into the reviewer queue.
+            verification_cases = [
+                identity_case,
+                address_case,
+            ]
+
+            for verification_case in verification_cases:
+                verification_case_id = verification_case["id"]
+
+                # Move the draft case to PENDING.
+                status_response = client.patch(
+                    (
+                        f"/api/v1/customers/{customer_id}/verification-cases/"
+                        f"{verification_case_id}/status"
+                    ),
+                    json={"status": "PENDING"},
+                )
+
+                assert status_response.status_code == 200, status_response.text
+
+                # Assign the case to the Reviewer.
+                assignment_response = client.patch(
+                    (
+                        f"/api/v1/customers/{customer_id}/verification-cases/"
+                        f"{verification_case_id}/assignment"
+                    ),
+                    json={"assigned_to": str(reviewer.id)},
+                )
+
+                assert assignment_response.status_code == 200, assignment_response.text
+
+            # Authenticate as the Reviewer.
+            authenticate_client(client, reviewer)
+
+            for verification_case in verification_cases:
+                verification_case_id = verification_case["id"]
+
+                # Start the verification review.
+                review_response = client.post(
+                    (
+                        f"/api/v1/customers/{customer_id}/verification-cases/"
+                        f"{verification_case_id}/reviews/start"
+                    ),
+                )
+
+                assert review_response.status_code == 200, review_response.text
+
+                # Record the actual verification decision.
+                review_response = client.post(
+                    (
+                        f"/api/v1/customers/{customer_id}/verification-cases/"
+                        f"{verification_case_id}/reviews"
+                    ),
+                    json={
+                        "decision": "APPROVE",
+                        "notes": (
+                            "Test verification approved after reviewing documents."
+                        ),
+                    },
+                )
+
+                assert review_response.status_code == 201, review_response.text
+
+            # Restore the Administrator's authentication.
+            authenticate_client(client, admin)
+
+        # Add decision notes when completing the Compliance Review step.
+        advance_payload = {}
+
+        if expected_step == "Approved":
+            advance_payload["notes"] = (
+                "Compliance review completed. Identity documents and "
+                "verification decisions were reviewed and approved."
+            )
+
+        # Advance onboarding after the required setup for this step.
         response = client.post(
             f"/api/v1/customers/{customer_id}/onboarding/advance",
-            json={},
+            json=advance_payload,
         )
 
-        assert response.status_code == 200
+        assert response.status_code == 200, response.text
 
         data = response.json()["data"]
-
         current_step = next(
             step for step in data["step_executions"] if step["status"] == "IN_PROGRESS"
         )
@@ -100,10 +334,15 @@ def test_customer_onboarding_steps_execute_in_order(
 
     final_response = client.post(
         f"/api/v1/customers/{customer_id}/onboarding/advance",
-        json={},
+        json={
+            "notes": (
+                "Final customer onboarding approval completed "
+                "after all required checks and reviews."
+            )
+        },
     )
 
-    assert final_response.status_code == 200
+    assert final_response.status_code == 200, final_response.text
 
     data = final_response.json()["data"]
 

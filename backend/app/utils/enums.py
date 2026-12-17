@@ -7,13 +7,13 @@ class Environment(StrEnum):
     PRODUCTION = "production"
 
 
-class HealthStatus(StrEnum):
+class HealthStatus(str, Enum):
     HEALTHY = "healthy"
     READY = "ready"
     NOT_READY = "not_ready"
 
 
-class CustomerStatus(StrEnum):
+class CustomerStatus(str, Enum):
     NEW = "new"
     PENDING_VERIFICATION = "pending_verification"
     VERIFIED = "verified"
@@ -444,6 +444,7 @@ class NotificationEventType(str, Enum):
     TASK_ASSIGNED = "TASK_ASSIGNED"
     VERIFICATION_COMPLETED = "VERIFICATION_COMPLETED"
     DOCUMENT_REJECTED = "DOCUMENT_REJECTED"
+    COMPLIANCE_CASE_CREATED = "COMPLIANCE_CASE_CREATED"
     COMPLIANCE_CASE_UPDATED = "COMPLIANCE_CASE_UPDATED"
     COMPLIANCE_CASE_ASSIGNED = "COMPLIANCE_CASE_ASSIGNED"
     VERIFICATION_CASE_ASSIGNED = "VERIFICATION_CASE_ASSIGNED"

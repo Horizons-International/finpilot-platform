@@ -6,7 +6,7 @@
   const STEPS = [
     { slug: "create-account", name: "Create Account", defaultRole: "Customer Onboarding Officer", description: "Confirm the customer record was created for the person being served." },
     { slug: "customer-information", name: "Customer Information", defaultRole: "Customer Onboarding Officer", description: "Review and correct the customer's personal and contact information." },
-    { slug: "address-collection", name: "Address Collection", defaultRole: "Customer Onboarding Officer", description: "Record at least one current customer address and select the primary address." },
+    { slug: "address-collection", name: "Address Collection", defaultRole: "Customer Onboarding Officer", description: "Record at least one complete current customer address and select the primary address." },
     { slug: "document-upload", name: "Document Upload", defaultRole: "Customer Onboarding Officer", description: "Collect identity and address evidence, then complete OCR and extraction review." },
     { slug: "identity-verification", name: "Identity Verification", defaultRole: "Reviewer", description: "Complete the institution's identity checks or use the eligible branch fast-track process." },
     { slug: "compliance-review", name: "Compliance Review", defaultRole: "Compliance Officer", description: "Review compliance cases, screening outcomes and any escalations." },
@@ -290,6 +290,14 @@
     createAcknowledgement(container, "I have reviewed the information and confirmed it is accurate.");
   }
 
+  function hasCompletePrimaryAddress(addresses) {
+    return (Array.isArray(addresses) ? addresses : []).some(function (address) {
+      return Boolean(address.is_primary) && ["address_line_1", "city", "country"].every(function (field) {
+        return String(address[field] || "").trim().length > 0;
+      });
+    });
+  }
+
   function renderAddressList(container) {
     const list = make("div", "step-address-list");
     if (!state.addresses.length) {
@@ -311,13 +319,33 @@
             try {
               await request(customerPath("/addresses/" + encodeURIComponent(address.id) + "/primary"), { method: "PATCH" });
               await loadAddresses();
-              renderSelectedStep();
+              await renderSelectedStep();
             } catch (error) {
               showAlert(error.message || "Could not change the primary address.", "danger");
+              primary.disabled = false;
             }
           });
           right.appendChild(primary);
         }
+
+        const remove = make("button", "btn btn-sm btn-outline-danger", "Delete");
+        remove.type = "button";
+        remove.addEventListener("click", async function () {
+          const addressLabel = [address.address_line_1, address.city, address.country].filter(Boolean).join(", ");
+          if (!window.confirm("Delete this saved address" + (addressLabel ? " (" + addressLabel + ")" : "") + "?")) return;
+          remove.disabled = true;
+          remove.textContent = "Deleting…";
+          try {
+            await request(customerPath("/addresses/" + encodeURIComponent(address.id)), { method: "DELETE" });
+            await loadAddresses();
+            await renderSelectedStep();
+          } catch (error) {
+            showAlert(error.message || "Could not delete this address.", "danger");
+            remove.disabled = false;
+            remove.textContent = "Delete";
+          }
+        });
+        right.appendChild(remove);
         row.append(copy, right);
         list.appendChild(row);
       });
@@ -336,7 +364,7 @@
     renderAddressList(container);
     const card = make("div", "step-action-card");
     card.appendChild(make("h3", "", "Add an address"));
-    card.appendChild(make("p", "", "At least one primary address is required before the workflow can continue."));
+    card.appendChild(make("p", "", "Required to advance: save at least one address with Address line 1, City and Country, then mark it as the primary address."));
     const form = make("form", "step-form-grid");
     const fields = [
       ["address_line_1", "Address line 1", "text", true],
@@ -394,7 +422,7 @@
       try {
         await request(customerPath("/addresses"), { method: "POST", body: payload });
         await loadAddresses();
-        renderSelectedStep();
+        await renderSelectedStep();
       } catch (error) {
         showAlert(error.message || "Could not save this address.", "danger");
       } finally {
@@ -404,6 +432,7 @@
     });
     card.appendChild(form);
     container.appendChild(card);
+    createAcknowledgement(container, "I confirm that the saved primary address is the customer's current address and that it matches the information provided.");
   }
 
   function appendLinkCard(container, title, description, href, buttonText) {
@@ -514,7 +543,7 @@
         body: { status: "RESOLVED", resolution_reason: trimmed },
       });
       await loadComplianceCases();
-      renderSelectedStep();
+      await renderSelectedStep();
     } catch (error) {
       showAlert(error.message || "Could not resolve this compliance case.", "danger");
       button.disabled = false;
@@ -601,7 +630,7 @@
       try {
         await loadAddresses();
         renderAddressCollection(container);
-        state.stepDataReady = state.addresses.some(function (address) { return address.is_primary; });
+        state.stepDataReady = hasCompletePrimaryAddress(state.addresses);
       } catch (error) {
         container.appendChild(make("div", "alert alert-danger", error.message || "Could not load customer addresses."));
         state.stepDataReady = false;
@@ -652,6 +681,8 @@
     button.classList.toggle("d-none", !roleAllowed || !isViewingCurrentStep());
     if (!roleAllowed) {
       setText("advance-help", "Only the role assigned to this active step can advance it.");
+    } else if (!dataReady && state.selectedIndex === 2) {
+      setText("advance-help", "Save a complete address and mark it as primary before continuing.");
     } else if (!dataReady) {
       setText("advance-help", "Complete the required work for this step before continuing.");
     } else if (!ackReady) {

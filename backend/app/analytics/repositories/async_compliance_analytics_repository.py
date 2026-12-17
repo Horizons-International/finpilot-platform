@@ -118,10 +118,15 @@ class AsyncComplianceAnalyticsRepository:
         self, *, start_date: date, end_date: date
     ) -> list[tuple[str, int]]:
         reason = func.coalesce(
-            func.nullif(func.trim(VerificationReview.notes), ""), "Unspecified"
+            func.nullif(func.trim(VerificationReview.notes), ""),
+            "Unspecified",
         ).label("reason")
+
         stmt = (
-            select(reason, func.count(VerificationReview.id).label("count"))
+            select(
+                reason,
+                func.count(VerificationReview.id).label("rejection_count"),
+            )
             .join(
                 IdentityVerificationCase,
                 IdentityVerificationCase.id == VerificationReview.verification_case_id,
@@ -136,8 +141,16 @@ class AsyncComplianceAnalyticsRepository:
             .group_by(reason)
             .order_by(func.count(VerificationReview.id).desc(), reason)
         )
-        rows = (await self.db.execute(stmt)).all()
-        return [(str(row.reason), int(row.count or 0)) for row in rows]
+
+        rows = (await self.db.execute(stmt)).mappings().all()
+
+        return [
+            (
+                str(row["reason"]),
+                int(row["rejection_count"] or 0),
+            )
+            for row in rows
+        ]
 
     async def get_case_resolution_summary(
         self, *, start_date: date, end_date: date
