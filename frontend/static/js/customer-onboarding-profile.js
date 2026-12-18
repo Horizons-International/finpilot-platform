@@ -4,6 +4,26 @@
   const api = window.FinPilotApi;
   const auth = window.FinPilotAuth;
 
+  const STEP_SLUGS = Object.freeze({
+    CREATEACCOUNT: "create-account",
+    CUSTOMERINFORMATION: "customer-information",
+    ADDRESSCOLLECTION: "address-collection",
+    DOCUMENTUPLOAD: "document-upload",
+    IDENTITYVERIFICATION: "identity-verification",
+    COMPLIANCEREVIEW: "compliance-review",
+    APPROVED: "approved",
+  });
+
+  const ORDERED_STEP_SLUGS = Object.freeze([
+    "create-account",
+    "customer-information",
+    "address-collection",
+    "document-upload",
+    "identity-verification",
+    "compliance-review",
+    "approved",
+  ]);
+
   function normalizeRole(value) {
     return String(value || "").replace(/[^a-z0-9]/gi, "").toUpperCase();
   }
@@ -17,6 +37,22 @@
 
   function setSummary(node, message) {
     node.replaceChildren(makeElement("p", "mb-0 text-secondary", message));
+  }
+
+  function activeStepSlug(steps) {
+    const active = steps.find(function (step) {
+      return String(step.status || "").toUpperCase() === "IN_PROGRESS";
+    });
+    if (!active) return "";
+
+    const nameSlug = STEP_SLUGS[normalizeRole(active.step_name)];
+    if (nameSlug) return nameSlug;
+
+    const orderNumber = Number(active.order_number);
+    if (Number.isInteger(orderNumber) && orderNumber >= 1 && orderNumber <= ORDERED_STEP_SLUGS.length) {
+      return ORDERED_STEP_SLUGS[orderNumber - 1];
+    }
+    return "";
   }
 
   async function initialize() {
@@ -43,7 +79,8 @@
     const actions = makeElement("div", "d-flex flex-wrap gap-2");
     const continueButton = makeElement("a", "btn btn-primary btn-sm", "Continue onboarding");
     continueButton.id = "customer-continue-onboarding";
-    continueButton.href = "/customers/" + encodeURIComponent(customerId) + "/onboarding";
+    const onboardingBasePath = "/customers/" + encodeURIComponent(customerId) + "/onboarding";
+    continueButton.href = onboardingBasePath;
     continueButton.classList.add("d-none");
     actions.appendChild(continueButton);
 
@@ -111,6 +148,13 @@
         continueButton.textContent = executionStatus === "NOT_STARTED"
           ? "Start onboarding"
           : (executionStatus === "FAILED" ? "Review onboarding" : "Continue onboarding");
+
+        // Deep-link to the actual active workflow step. The onboarding page no
+        // longer has to infer the active step from a generic URL on first load.
+        const currentSlug = executionStatus === "IN_PROGRESS" ? activeStepSlug(steps) : "";
+        continueButton.href = currentSlug
+          ? onboardingBasePath + "/steps/" + currentSlug
+          : onboardingBasePath;
         continueButton.classList.remove("d-none");
       }
       if (executionStatus === "COMPLETED" && !completedAndVerified && canOpenVerification) {

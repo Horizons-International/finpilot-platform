@@ -269,16 +269,29 @@ class AsyncBranchFastTrackService:
                 "This workflow has been customized. Branch fast-track is only "
                 "available for the approved seven-step Customer Onboarding flow."
             )
-        operational_steps = steps[:5]
+        expected_step_roles = {
+            "Create Account": UserRole.CUSTOMER_ONBOARDING_OFFICER.value,
+            "Customer Information": UserRole.CUSTOMER_ONBOARDING_OFFICER.value,
+            "Address Collection": UserRole.CUSTOMER_ONBOARDING_OFFICER.value,
+            "Document Upload": UserRole.CUSTOMER_ONBOARDING_OFFICER.value,
+            "Identity Verification": UserRole.CUSTOMER_ONBOARDING_OFFICER.value,
+            "Compliance Review": UserRole.COMPLIANCE_OFFICER.value,
+            "Approved": UserRole.COMPLIANCE_OFFICER.value,
+        }
+        terminal_statuses = {
+            WorkflowStepExecutionStatus.COMPLETED,
+            WorkflowStepExecutionStatus.SKIPPED,
+        }
         if any(
-            step.assigned_role != UserRole.CUSTOMER_ONBOARDING_OFFICER.value
-            for step in operational_steps
+            step.status not in terminal_statuses
+            and step.assigned_role != expected_step_roles[step.step_name]
+            for step in steps
         ):
             raise bad_request(
-                "The first five onboarding steps must be assigned to the "
-                "Customer Onboarding Officer role for branch fast-track."
+                "The onboarding execution does not use the approved role "
+                "assignments for branch fast-track. Apply the role-alignment "
+                "migration and start a new execution if this execution is stale."
             )
-
         for step_name in _REQUIRED_COMPLETED_STEPS:
             step = by_name.get(step_name)
             if step is None or step.status != WorkflowStepExecutionStatus.COMPLETED:

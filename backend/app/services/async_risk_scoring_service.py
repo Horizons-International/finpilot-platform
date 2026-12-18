@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -71,6 +71,7 @@ class AsyncRiskScoringService:
             thresholds=list(threshold_result.all()),
         )
         now = datetime.now(timezone.utc)
+        assessment_id = uuid4()
         profile = await self.db.scalar(
             select(CustomerRiskProfile)
             .where(
@@ -80,6 +81,8 @@ class AsyncRiskScoringService:
             .with_for_update()
         )
         calculation_details = {
+            "assessment_id": str(assessment_id),
+            "assessed_by": str(user_id),
             "factors": factors,
             "applied_rules": [
                 {
@@ -142,6 +145,10 @@ class AsyncRiskScoringService:
             user_agent=user_agent,
             resource_type="customer_risk_profile",
             resource_id=profile.id,
+            extra_metadata={
+                "assessment_id": str(assessment_id),
+                "assessed_at": now.isoformat(),
+            },
         )
         await self.db.commit()
         await self.db.refresh(profile)

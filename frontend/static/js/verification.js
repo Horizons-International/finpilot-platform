@@ -143,7 +143,7 @@
       $("#queue-title").textContent = state.canManage ? "Team assignment queue" : "Assigned to me";
       $("#queue-description").textContent = state.canManage
         ? "Cases that currently have a reviewer assigned in your tenant."
-        : "Cases assigned to your reviewer account.";
+        : "Cases assigned to your account.";
       $("#queue-foot").textContent = `${payload?.total ?? state.queue.length} assigned case(s). Unassigned cases are not included in this queue.`;
     } catch (error) {
       $("#queue-rows").innerHTML = `<tr><td colspan="6" class="vfy-empty">${escapeHtml(error.message)}</td></tr>`;
@@ -236,28 +236,36 @@
   }
 
   async function loadReviewers() {
-    if (state.user?.role !== "Administrator") {
-      $("#reviewer-select").classList.add("d-none");
-      $("#reviewer-manual-wrap").classList.remove("d-none");
-      $("#reviewer-help").textContent = "Enter the UUID of an active Reviewer in this tenant. The API verifies their role and active status.";
-      return;
-    }
     try {
-      const data = await apiRequest(`${API_ROOT}/users?page=1&page_size=100`);
-      state.reviewers = (data?.users || []).filter((user) => user.role === "Reviewer" && user.status === "active" && !user.is_deleted);
+      let reviewers;
+      if (state.user?.role === "Administrator") {
+        const data = await apiRequest(`${API_ROOT}/users?page=1&page_size=100`);
+        reviewers = (data?.users || []).filter((user) =>
+          user.role === "Reviewer" && user.status === "active" && !user.is_deleted
+        );
+      } else {
+        reviewers = await apiRequest(`${API_ROOT}/verification-cases/reviewers`);
+        if (!Array.isArray(reviewers)) reviewers = [];
+      }
+
+      state.reviewers = reviewers;
       const select = $("#reviewer-select");
-      select.innerHTML = '<option value="">Choose an active reviewer</option>' + state.reviewers.map((user) =>
-        `<option value="${escapeHtml(user.id)}">${escapeHtml(`${user.first_name} ${user.last_name}`.trim())} · ${escapeHtml(user.email)}</option>`
-      ).join("");
+      select.innerHTML = '<option value="">Choose an active reviewer</option>'
+        + state.reviewers.map((user) =>
+          `<option value="${escapeHtml(user.id)}">${escapeHtml(
+            `${user.first_name} ${user.last_name}`.trim()
+          )} · ${escapeHtml(user.email)}</option>`
+        ).join("");
       select.classList.remove("d-none");
       $("#reviewer-manual-wrap").classList.add("d-none");
-      if (!state.reviewers.length) $("#reviewer-help").textContent = "No active reviewer accounts were returned for this tenant.";
+      $("#reviewer-help").textContent = state.reviewers.length
+        ? "Choose an active Reviewer account in this tenant."
+        : "No active Reviewer accounts are available in this tenant.";
     } catch (error) {
-      // The user list endpoint is restricted to administrators and organization administrators.
-      // Compliance officers can still assign through the supported assignment API using a reviewer UUID.
       $("#reviewer-select").classList.add("d-none");
       $("#reviewer-manual-wrap").classList.remove("d-none");
-      $("#reviewer-help").textContent = "Reviewer directory is not available to this role. Enter an active Reviewer UUID; the API validates it.";
+      $("#reviewer-help").textContent =
+        "Reviewer directory is unavailable. Enter an active Reviewer UUID; the API validates it.";
     }
   }
 
@@ -273,7 +281,14 @@
     const managerPanel = $("#manager-actions");
     managerPanel.classList.toggle("d-none", !state.canManage);
     $("#reviewer-actions").classList.toggle("d-none", !state.isReviewer);
-    $("#move-to-pending").classList.toggle("d-none", !(state.canManage && item.status === "NOT_STARTED"));
+    $("#move-to-pending").classList.toggle(
+      "d-none",
+      !(state.canManage && item.status === "NOT_STARTED")
+    );
+    $("#assign-case").classList.toggle(
+      "d-none",
+      item.status !== "PENDING"
+    );
     $("#assignment-history").classList.add("d-none");
     $("#assignment-history").innerHTML = "";
 
@@ -318,7 +333,8 @@
   async function assignSelectedCase() {
     const item = state.selectedCase;
     if (!item || !state.customer) return;
-    const reviewerId = state.user.role === "Administrator" ? $("#reviewer-select").value : $("#reviewer-id-manual").value.trim();
+    const reviewerId = $("#reviewer-select").value
+      || $("#reviewer-id-manual").value.trim();
     if (!reviewerId) return setCaseMessage("Select or enter a reviewer before assigning.", "danger");
     const button = $("#assign-case");
     setBusy(button, true, "Assigning…");

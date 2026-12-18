@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Protocol
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, status
@@ -10,7 +10,7 @@ from app.core.database import get_async_db
 from app.core.responses import APIResponse
 from app.models.customer import Customer
 from app.models.document import CustomerDocument
-from app.models.workflow import Workflow, WorkflowExecution
+from app.models.workflow import Workflow, WorkflowExecution, WorkflowStepExecution
 from app.schemas.branch_fast_track import (
     BranchFastTrackCompleteRequest,
     BranchFastTrackPolicyResponse,
@@ -23,8 +23,20 @@ from app.services.async_branch_fast_track_service import (
 from app.services.async_document_processing_service import (
     AsyncDocumentFraudAnalysisService,
 )
-from app.utils.enums import UserRole, WorkflowExecutionStatus
+from app.utils.enums import (
+    UserRole,
+    WorkflowExecutionStatus,
+    WorkflowStepExecutionStatus,
+)
 from app.utils.errors import bad_request, forbidden, not_found
+
+
+class IdentityWorkflowStepLike(Protocol):
+    """Minimum interface required for branch fast-track step promotion."""
+
+    status: WorkflowStepExecutionStatus
+    assigned_role: str
+
 
 router = APIRouter(prefix="/api/v1", tags=["Branch Fast-Track Onboarding"])
 
@@ -33,6 +45,30 @@ def _service(db: AsyncSession, user: dict[str, Any]) -> AsyncBranchFastTrackServ
     db.info["tenant_user_id"] = UUID(user["sub"])
     db.info["tenant_user_email"] = user.get("email")
     return AsyncBranchFastTrackService(db, UUID(user["tenant_id"]))
+
+
+def _promote_identity_step_for_branch_fast_track(
+    identity_step: IdentityWorkflowStepLike | None,
+    *,
+    policy_enabled: bool,
+    actor_is_starter: bool,
+) -> bool:
+    """Allow the initiating branch officer to own only the active identity step.
+
+    The branch completion service still applies its full risk/evidence gates. This
+    helper does not authorize ordinary workflow advancement or change the shared
+    workflow definition.
+    """
+    if (
+        not policy_enabled
+        or not actor_is_starter
+        or identity_step is None
+        or identity_step.status != WorkflowStepExecutionStatus.IN_PROGRESS
+        or identity_step.assigned_role != UserRole.REVIEWER.value
+    ):
+        return False
+    identity_step.assigned_role = UserRole.CUSTOMER_ONBOARDING_OFFICER.value
+    return True
 
 
 @router.get(
@@ -170,11 +206,60 @@ async def complete_branch_fast_track(
         )
     ),
 ) -> APIResponse[WorkflowExecutionResponse]:
+    actor_id = UUID(current_user["sub"])
+    tenant_id = UUID(current_user["tenant_id"])
+    service = _service(db, current_user)
+
+    # The standard workflow assigns Identity Verification to a Reviewer. When
+    # branch fast-track is explicitly enabled, the initiating Onboarding Officer
+    # performs this one narrow step through the dedicated, fully validated
+    # fast-track operation. Update only the active execution snapshot, not the
+    # shared workflow definition or ordinary Reviewer permissions. The service
+    # below still rechecks the policy, starter ownership, prior steps, evidence,
+    # authenticity results, risk score and compliance state before committing.
+    policy = await service.get_policy()
+    if policy.enabled:
+        active_execution = await db.scalar(
+            select(WorkflowExecution)
+            .join(Workflow, Workflow.id == WorkflowExecution.workflow_id)
+            .where(
+                WorkflowExecution.tenant_id == tenant_id,
+                WorkflowExecution.entity_type == "customer",
+                WorkflowExecution.entity_id == customer_id,
+                WorkflowExecution.status == WorkflowExecutionStatus.IN_PROGRESS,
+                WorkflowExecution.started_by == actor_id,
+                Workflow.name == "Customer Onboarding",
+                Workflow.tenant_id == tenant_id,
+            )
+            .with_for_update()
+        )
+        if active_execution is not None:
+            step_result = await db.scalars(
+                select(WorkflowStepExecution)
+                .where(
+                    WorkflowStepExecution.tenant_id == tenant_id,
+                    WorkflowStepExecution.workflow_execution_id == active_execution.id,
+                )
+                .order_by(WorkflowStepExecution.order_number.asc())
+                .with_for_update()
+            )
+            steps = list(step_result.all())
+            identity_step = next(
+                (step for step in steps if step.step_name == "Identity Verification"),
+                None,
+            )
+            if _promote_identity_step_for_branch_fast_track(
+                identity_step,
+                policy_enabled=policy.enabled,
+                actor_is_starter=active_execution.started_by == actor_id,
+            ):
+                await db.flush()
+
     ip_address = request.client.host if request.client else None
     user_agent = request.headers.get("user-agent")
-    execution = await _service(db, current_user).complete(
+    execution = await service.complete(
         customer_id=customer_id,
-        actor_id=UUID(current_user["sub"]),
+        actor_id=actor_id,
         actor_role=UserRole(current_user["role"]),
         email=current_user["email"],
         notes=payload.notes,

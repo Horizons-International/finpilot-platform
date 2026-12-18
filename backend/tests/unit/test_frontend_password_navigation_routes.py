@@ -34,7 +34,9 @@ def _make_app(tmp_path: Path, monkeypatch: Any) -> FastAPI:
         ("reset-password.html", "FinPilot reset password"),
         ("forgot-password.html", "FinPilot forgot password"),
         ("customer-onboarding-step.html", "FinPilot onboarding step"),
-        ("Customer-onboarding-documents.html", "FinPilot onboarding documents"),
+        # Match the production asset's exact casing. GitHub Actions runs on
+        # Linux, where this filename is distinct from the uppercase-C variant.
+        ("customer-onboarding-documents.html", "FinPilot onboarding documents"),
     ):
         (frontend_dir / name).write_text(
             f"<!doctype html><title>{title}</title>", encoding="utf-8"

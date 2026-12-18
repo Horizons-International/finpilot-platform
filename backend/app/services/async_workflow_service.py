@@ -29,6 +29,9 @@ from app.schemas.workflow import (
 )
 from app.services.async_audit_service import AsyncAuditService
 from app.services.async_notification_service import AsyncNotificationService
+from app.services.customer_onboarding_step_validation import (
+    validate_customer_onboarding_step_advance,
+)
 from app.services.sla_service import SLAService
 from app.utils.date_time import to_utc, utc_now
 from app.utils.enums import (
@@ -537,6 +540,25 @@ class AsyncWorkflowService:
             raise forbidden(
                 "You are not authorized to complete the current workflow step."
             )
+
+        # This is the authoritative gate for both the customer-onboarding stepper
+        # route and generic workflow advancement. Normal identity verification
+        # cannot be advanced to bypass the dedicated branch-completion operation;
+        # a Reviewer exception decision must be recorded first.
+        step_executions = await self.execution_repository.get_step_executions(
+            execution.id
+        )
+        await validate_customer_onboarding_step_advance(
+            self.db,
+            tenant_id=self.tenant_id,
+            execution=execution,
+            current_step=current_step,
+            step_executions=step_executions,
+            actor_id=user_id,
+            actor_role=actor_role,
+            notes=data.notes,
+        )
+
         now = utc_now()
         current_step.status = WorkflowStepExecutionStatus.COMPLETED
         current_step.completed_at = now
@@ -550,9 +572,6 @@ class AsyncWorkflowService:
             new_status=WorkflowStepExecutionStatus.COMPLETED.value,
             user_id=user_id,
             comments=data.notes,
-        )
-        step_executions = await self.execution_repository.get_step_executions(
-            execution.id
         )
         next_step = next(
             (

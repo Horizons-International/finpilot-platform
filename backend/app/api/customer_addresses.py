@@ -12,7 +12,9 @@ from app.schemas.customer_address import (
     CustomerAddressResponse,
     CustomerAddressUpdate,
 )
-from app.services.async_customer_supporting_service import AsyncCustomerAddressService
+from app.services.async_customer_address_management_service import (
+    AsyncCustomerAddressManagementService,
+)
 from app.utils.enums import UserRole
 
 router = APIRouter(
@@ -47,7 +49,7 @@ async def create_customer_address(
         require_async_roles(*_ADDRESS_OPERATORS, resource_type="customer")
     ),
 ) -> APIResponse[CustomerAddressResponse]:
-    service = AsyncCustomerAddressService(db, UUID(current_user["tenant_id"]))
+    service = AsyncCustomerAddressManagementService(db, UUID(current_user["tenant_id"]))
     address = await service.create_address(
         customer_id=customer_id,
         data=data,
@@ -74,7 +76,7 @@ async def get_customer_addresses(
         require_async_roles(*_ADDRESS_READERS, resource_type="customer")
     ),
 ) -> APIResponse[list[CustomerAddressResponse]]:
-    service = AsyncCustomerAddressService(db, UUID(current_user["tenant_id"]))
+    service = AsyncCustomerAddressManagementService(db, UUID(current_user["tenant_id"]))
     addresses = await service.get_addresses(customer_id=customer_id)
     return APIResponse(
         success=True,
@@ -99,7 +101,7 @@ async def update_customer_address(
         require_async_roles(*_ADDRESS_OPERATORS, resource_type="customer")
     ),
 ) -> APIResponse[CustomerAddressResponse]:
-    service = AsyncCustomerAddressService(db, UUID(current_user["tenant_id"]))
+    service = AsyncCustomerAddressManagementService(db, UUID(current_user["tenant_id"]))
     address = await service.update_address(
         customer_id=customer_id,
         address_id=address_id,
@@ -128,7 +130,7 @@ async def set_customer_address_primary(
         require_async_roles(*_ADDRESS_OPERATORS, resource_type="customer")
     ),
 ) -> APIResponse[CustomerAddressResponse]:
-    service = AsyncCustomerAddressService(db, UUID(current_user["tenant_id"]))
+    service = AsyncCustomerAddressManagementService(db, UUID(current_user["tenant_id"]))
     address = await service.set_primary(
         customer_id=customer_id,
         address_id=address_id,
@@ -138,4 +140,34 @@ async def set_customer_address_primary(
         success=True,
         message="Customer address marked as primary successfully.",
         data=CustomerAddressResponse.model_validate(address),
+    )
+
+
+@router.delete(
+    "/{customer_id}/addresses/{address_id}",
+    response_model=APIResponse[None],
+    status_code=status.HTTP_200_OK,
+    summary="Delete customer address",
+    description=(
+        "Deletes a customer address and preserves a primary address when possible."
+    ),
+)
+async def delete_customer_address(
+    customer_id: UUID,
+    address_id: UUID,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: dict[str, Any] = Depends(
+        require_async_roles(*_ADDRESS_OPERATORS, resource_type="customer")
+    ),
+) -> APIResponse[None]:
+    service = AsyncCustomerAddressManagementService(db, UUID(current_user["tenant_id"]))
+    await service.delete_address(
+        customer_id=customer_id,
+        address_id=address_id,
+        deleted_by=UUID(current_user["sub"]),
+    )
+    return APIResponse(
+        success=True,
+        message="Customer address deleted successfully.",
+        data=None,
     )

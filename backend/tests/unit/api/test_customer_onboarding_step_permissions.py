@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+from app.services.async_customer_onboarding_service import _DEFAULT_WORKFLOW_STEPS
 from app.services.customer_onboarding_workflow_roles import (
     _STANDARD_STEP_ROLES,
     is_standard_customer_onboarding_steps,
@@ -25,10 +26,15 @@ def test_standard_onboarding_steps_have_seven_pages_and_role_owners() -> None:
         UserRole.CUSTOMER_ONBOARDING_OFFICER,
         UserRole.CUSTOMER_ONBOARDING_OFFICER,
         UserRole.CUSTOMER_ONBOARDING_OFFICER,
-        UserRole.REVIEWER,
+        UserRole.CUSTOMER_ONBOARDING_OFFICER,
         UserRole.COMPLIANCE_OFFICER,
         UserRole.COMPLIANCE_OFFICER,
     ]
+
+
+def test_role_alignment_matches_the_default_workflow_definition() -> None:
+    """Prevent default workflow and role-alignment definitions drifting apart."""
+    assert _STANDARD_STEP_ROLES == _DEFAULT_WORKFLOW_STEPS
 
 
 def test_step_definition_match_requires_exact_standard_order() -> None:

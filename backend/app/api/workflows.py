@@ -23,6 +23,7 @@ from app.schemas.workflow import (
 )
 from app.services.async_workflow_service import AsyncWorkflowService
 from app.utils.enums import UserRole, WorkflowStatus
+from app.utils.errors import bad_request
 
 router = APIRouter(prefix="/api/v1/workflows", tags=["Workflows"])
 
@@ -131,8 +132,23 @@ async def advance_workflow_execution(
         )
     ),
 ) -> APIResponse[WorkflowExecutionResponse]:
+    workflow_service = _service(db, current_user)
+    current_execution = await workflow_service.get_execution(execution_id)
+    workflow = await workflow_service.repository.get_by_id(
+        current_execution.workflow_id
+    )
+    if (
+        workflow is not None
+        and workflow.name == "Customer Onboarding"
+        and current_execution.entity_type == "customer"
+    ):
+        raise bad_request(
+            "Advance customer onboarding through "
+            "/api/v1/customers/{customer_id}/onboarding/advance."
+        )
+
     ip, agent = _metadata(request)
-    execution = await _service(db, current_user).advance_execution(
+    execution = await workflow_service.advance_execution(
         execution_id,
         payload,
         user_id=UUID(current_user["sub"]),
@@ -141,6 +157,7 @@ async def advance_workflow_execution(
         ip_address=ip,
         user_agent=agent,
     )
+
     return APIResponse(
         success=True,
         message="Workflow execution advanced successfully.",

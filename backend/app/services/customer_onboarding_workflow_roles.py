@@ -32,7 +32,7 @@ _STANDARD_STEP_ROLES: tuple[tuple[str, UserRole], ...] = (
     ("Customer Information", UserRole.CUSTOMER_ONBOARDING_OFFICER),
     ("Address Collection", UserRole.CUSTOMER_ONBOARDING_OFFICER),
     ("Document Upload", UserRole.CUSTOMER_ONBOARDING_OFFICER),
-    ("Identity Verification", UserRole.REVIEWER),
+    ("Identity Verification", UserRole.CUSTOMER_ONBOARDING_OFFICER),
     ("Compliance Review", UserRole.COMPLIANCE_OFFICER),
     ("Approved", UserRole.COMPLIANCE_OFFICER),
 )

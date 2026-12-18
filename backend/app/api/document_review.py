@@ -9,7 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.async_dependencies import get_async_file_service
 from app.core.async_security import require_async_roles
+from app.core.config import settings
 from app.core.database import get_async_db
+from app.core.document_review_settings import document_review_settings
 from app.core.responses import APIResponse
 from app.models.document import CustomerDocument
 from app.schemas.customer import CustomerResponse
@@ -27,6 +29,7 @@ from app.services.async_file_service import AsyncFileService
 from app.services.async_structured_document_review_service import (
     AsyncStructuredDocumentReviewService,
 )
+from app.services.document_review_helpers import synthetic_approval_enabled
 from app.utils.enums import UserRole
 from app.utils.errors import bad_request, not_found
 
@@ -46,13 +49,23 @@ def _service(
     return AsyncStructuredDocumentReviewService(db, UUID(user["tenant_id"]))
 
 
+def _synthetic_approval_enabled() -> bool:
+    """Return the effective test-only capability advertised to the review UI."""
+    return synthetic_approval_enabled(
+        settings.ENVIRONMENT,
+        document_review_settings.ALLOW_SYNTHETIC_DOCUMENT_APPROVAL,
+    )
+
+
 @router.get(
     "/{document_id}/review",
     response_model=APIResponse[DocumentReviewResponse],
     status_code=status.HTTP_200_OK,
     summary="Get document review",
     description=(
-        "Retrieves OCR, structured extraction, and customer context for review."
+        "Retrieves OCR, structured extraction, and customer context for review. "
+        "Also reports whether synthetic test-document approval is enabled in this "
+        "non-production environment."
     ),
 )
 async def get_document_review(
@@ -73,6 +86,7 @@ async def get_document_review(
             ocr_result=ReviewOCRResponse.model_validate(ocr),
             extraction=ExtractionReviewResponse.model_validate(extraction),
             customer=CustomerResponse.model_validate(customer),
+            synthetic_approval_enabled=_synthetic_approval_enabled(),
         ),
     )
 
@@ -178,7 +192,8 @@ async def update_document_review(
     summary="Approve document review",
     description=(
         "Approves extraction and applies supported canonical identity fields "
-        "to the customer."
+        "to the customer. Synthetic fixture approval remains restricted to the "
+        "explicit development/testing setting."
     ),
 )
 async def approve_document_review(

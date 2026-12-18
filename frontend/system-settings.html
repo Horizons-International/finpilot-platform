@@ -94,8 +94,8 @@
             <div class="settings-section-heading">
               <div>
                 <p class="eyebrow">CUSTOMER ONBOARDING</p>
-                <h2 id="branch-fast-track-title">Branch fast-track onboarding</h2>
-                <p class="text-secondary mb-0">Allow eligible Customer Onboarding Officers to complete low-risk onboarding without waiting for routine Compliance approval.</p>
+                <h2 id="branch-fast-track-title">Independent onboarding completion</h2>
+                <p class="text-secondary mb-0">Allow Customer Onboarding Officers to complete standard-risk customer onboarding independently when all required verification and compliance checks pass.</p>
               </div>
               <span id="fast-track-state" class="settings-state-pill">Loading policy…</span>
             </div>
@@ -103,9 +103,9 @@
               <div class="fast-track-description">
                 <div class="form-check form-switch settings-switch">
                   <input class="form-check-input" type="checkbox" role="switch" id="fast-track-enabled">
-                  <label class="form-check-label fw-semibold" for="fast-track-enabled">Enable branch fast-track</label>
+                  <label class="form-check-label fw-semibold" for="fast-track-enabled">Enable independent onboarding completion</label>
                 </div>
-                <p class="small text-secondary mt-2 mb-0">When enabled, the backend still requires approved evidence, current document-authenticity checks, an eligible low-risk assessment, and no unresolved Compliance case. Failed or missing checks block fast-track.</p>
+                <p class="small text-secondary mt-2 mb-0">When enabled, the backend still requires approved evidence, current document-authenticity checks, an eligible standard-risk assessment, and no unresolved Compliance case. Failed or missing checks block independent completion. Exceptions can still be sent for Reviewer or Compliance review when this setting is disabled.</p>
               </div>
               <div>
                 <label class="form-label fw-semibold" for="fast-track-max-score">Maximum permitted risk score</label>
@@ -113,7 +113,7 @@
                   <input class="form-range" type="range" id="fast-track-score-range" min="0" max="100" step="1" value="20" aria-label="Maximum permitted risk score slider">
                   <input class="form-control settings-score-input" type="number" id="fast-track-max-score" min="0" max="100" step="1" value="20" inputmode="numeric">
                 </div>
-                <div class="form-text">Scores above this limit are not eligible for branch fast-track. Set this according to your institution's approved risk policy.</div>
+                <div class="form-text">Scores above this limit are not eligible for independent onboarding completion. Set this according to your institution's approved risk policy.</div>
               </div>
             </div>
             <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mt-4 pt-3 border-top">
