@@ -192,6 +192,7 @@ async def _require_approved_document_evidence(
         .where(
             CustomerDocument.tenant_id == tenant_id,
             CustomerDocument.customer_id == customer_id,
+            CustomerDocument.status != DocumentStatus.SUPERSEDED,
         )
         .order_by(CustomerDocument.created_at.asc())
     )
@@ -528,6 +529,11 @@ async def validate_branch_fast_track_foundation(
     caller remains responsible for the stricter approved-extraction, document
     authenticity, risk and unresolved-compliance checks.
     """
+    documents = [
+        document
+        for document in documents
+        if _value(document.status) != DocumentStatus.SUPERSEDED.value
+    ]
     required_fields = {
         "first name": customer.first_name,
         "last name": customer.last_name,

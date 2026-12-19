@@ -27,6 +27,7 @@ from app.services.customer_onboarding_workflow_roles import (
 )
 from app.utils.enums import (
     AuditEventType,
+    DocumentStatus,
     UserRole,
     WorkflowExecutionStatus,
     WorkflowStatus,
@@ -303,6 +304,7 @@ class AsyncCustomerOnboardingService:
             .where(
                 CustomerDocument.tenant_id == self.tenant_id,
                 CustomerDocument.customer_id == customer_id,
+                CustomerDocument.status != DocumentStatus.SUPERSEDED,
             )
             .group_by(CustomerDocument.status)
         )
@@ -322,6 +324,7 @@ class AsyncCustomerOnboardingService:
             .where(
                 CustomerDocument.tenant_id == self.tenant_id,
                 CustomerDocument.customer_id == customer_id,
+                CustomerDocument.status != DocumentStatus.SUPERSEDED,
             )
             .group_by(VerificationDocumentType.category)
         )

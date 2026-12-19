@@ -8,7 +8,7 @@
     { slug: "customer-information", name: "Customer Information", defaultRole: "Customer Onboarding Officer", description: "Review and correct the customer's personal and contact information." },
     { slug: "address-collection", name: "Address Collection", defaultRole: "Customer Onboarding Officer", description: "Record at least one complete current customer address and select the primary address." },
     { slug: "document-upload", name: "Document Upload", defaultRole: "Customer Onboarding Officer", description: "Collect identity and address evidence, then complete OCR and extraction review." },
-    { slug: "identity-verification", name: "Identity Verification", defaultRole: "Reviewer", description: "Complete the institution's identity checks or use the eligible branch fast-track process." },
+    { slug: "identity-verification", name: "Identity Verification", defaultRole: "Customer Onboarding Officer", description: "The Customer Onboarding Officer completes the identity checks. Eligible low-risk cases can use branch fast-track; exceptions are sent to an independent Reviewer." },
     { slug: "compliance-review", name: "Compliance Review", defaultRole: "Compliance Officer", description: "Review compliance cases, screening outcomes and any escalations." },
     { slug: "approved", name: "Approved", defaultRole: "Compliance Officer", description: "Record the final approval after all preceding work and decisions are complete." }
   ];

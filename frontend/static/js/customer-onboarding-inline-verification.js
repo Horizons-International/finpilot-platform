@@ -671,7 +671,7 @@
     } else {
       state.readOnly = true;
       if (state.role === "CUSTOMERONBOARDINGOFFICER") {
-        panel.appendChild(alertBox("Branch fast-track is not currently available. The tenant's branch fast-track setting must be active and at least one active customer risk-scoring rule must be configured. Until then, Identity Verification remains assigned to a Reviewer.", "warning"));
+        panel.appendChild(alertBox("Branch fast-track is not currently available. The tenant's branch fast-track setting must be active and at least one active customer risk-scoring rule must be configured. Identity Verification remains assigned to you as the Customer Onboarding Officer. You can still open the Verification workspace to send an exception to an independent Reviewer.", "warning"));
       } else {
         panel.appendChild(alertBox("This account can view verification outcomes but cannot make reviewer decisions. The assigned Reviewer or the authorized branch fast-track officer must complete this step.", "secondary"));
       }
@@ -690,11 +690,11 @@
     });
     if (!link) return;
     const card = link.closest(".step-action-card") || link.parentElement;
-    if (!card || card.querySelector("#fp-inline-verification-tools")) return;
+    if (!card || content.querySelector("#fp-inline-verification-tools")) return;
 
     const panel = element("section", "step-action-card mt-3");
     panel.id = "fp-inline-verification-tools";
-    card.replaceWith(panel);
+    card.after(panel);
     state.panel = panel;
     if (state.initialized) {
       renderPanel();
