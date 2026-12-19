@@ -33,6 +33,7 @@ from app.utils.enums import (
     ComplianceCaseStatus,
     CustomerRiskLevel,
     CustomerStatus,
+    DocumentStatus,
     NotificationChannel,
     NotificationEventType,
     ReviewDecision,
@@ -425,6 +426,7 @@ class AsyncBranchFastTrackService:
             select(CustomerDocument).where(
                 CustomerDocument.tenant_id == self.tenant_id,
                 CustomerDocument.customer_id == customer_id,
+                CustomerDocument.status != DocumentStatus.SUPERSEDED,
             )
         )
         documents = list(document_result.all())

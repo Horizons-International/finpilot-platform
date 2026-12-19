@@ -17,6 +17,7 @@ def upgrade() -> None:
         "ALTER TYPE system_configuration_category "
         "ADD VALUE IF NOT EXISTS 'VERIFICATION'"
     )
+    op.execute("ALTER TYPE document_status ADD VALUE IF NOT EXISTS 'SUPERSEDED'")
 
 
 def downgrade() -> None:

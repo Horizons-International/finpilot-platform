@@ -236,6 +236,7 @@ class DocumentStatus(str, Enum):
     VERIFIED = "VERIFIED"
     REJECTED = "REJECTED"
     EXPIRED = "EXPIRED"
+    SUPERSEDED = "SUPERSEDED"
 
 
 class ReviewDecision(str, Enum):

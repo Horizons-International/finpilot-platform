@@ -10,6 +10,7 @@ from starlette.concurrency import run_in_threadpool
 from app.models.customer import Customer
 from app.models.customer_audit_log import CustomerAuditLog
 from app.models.document import CustomerDocument
+from app.models.document_extraction import DocumentExtraction
 from app.models.verification_case import IdentityVerificationCase
 from app.models.verification_document_type import VerificationDocumentType
 from app.repositories.async_document_repository import AsyncCustomerDocumentRepository
@@ -19,8 +20,36 @@ from app.services.async_tenant_access_audit import deny_tenant_access
 from app.services.document_validation import DocumentValidationService
 from app.storages.base_storage import BaseStorage
 from app.utils.constants import DOCUMENT_ALLOWED_FILE_TYPES
-from app.utils.enums import AuditEventType, DocumentStatus
+from app.utils.enums import (
+    AuditEventType,
+    DocumentStatus,
+    ExtractionReviewStatus,
+    ExtractionStatus,
+)
 from app.utils.errors import bad_request, not_found
+
+
+def _enum_value(value: object) -> object:
+    return getattr(value, "value", value)
+
+
+def should_supersede_document(
+    document_status: object,
+    extraction_status: object | None,
+    review_status: object | None,
+) -> bool:
+    """Return whether a same-type replacement makes an earlier upload obsolete."""
+    if _enum_value(document_status) in {
+        DocumentStatus.REJECTED.value,
+        DocumentStatus.EXPIRED.value,
+    }:
+        return True
+    if extraction_status is None and review_status is None:
+        return False
+    return (
+        _enum_value(extraction_status) == ExtractionStatus.FAILED.value
+        or _enum_value(review_status) == ExtractionReviewStatus.REJECTED.value
+    )
 
 
 class AsyncDocumentService:
@@ -150,6 +179,70 @@ class AsyncDocumentService:
                 uploaded_by=user_id,
             )
             document = await self.repository.create(document)
+            await self.db.flush()
+
+            # Replace only failed/rejected evidence of the same type in the same
+            # verification case. Historical rows and stored files are retained.
+            prior_result = await self.db.scalars(
+                select(CustomerDocument)
+                .where(
+                    CustomerDocument.tenant_id == self.tenant_id,
+                    CustomerDocument.customer_id == customer_id,
+                    CustomerDocument.verification_case_id == verification_case_id,
+                    CustomerDocument.document_type_id == document_type_id,
+                    CustomerDocument.id != document.id,
+                    CustomerDocument.status != DocumentStatus.SUPERSEDED,
+                )
+                .order_by(
+                    CustomerDocument.created_at.desc(),
+                    CustomerDocument.id.desc(),
+                )
+                .with_for_update()
+            )
+            prior_documents = list(prior_result.all())
+            if prior_documents:
+                prior_ids = [item.id for item in prior_documents]
+                extraction_result = await self.db.scalars(
+                    select(DocumentExtraction)
+                    .where(
+                        DocumentExtraction.tenant_id == self.tenant_id,
+                        DocumentExtraction.document_id.in_(prior_ids),
+                    )
+                    .order_by(
+                        DocumentExtraction.document_id.asc(),
+                        DocumentExtraction.created_at.desc(),
+                        DocumentExtraction.id.desc(),
+                    )
+                )
+                latest: dict[UUID, DocumentExtraction] = {}
+                for extraction_re in extraction_result.all():
+                    latest.setdefault(extraction_re.document_id, extraction_re)
+
+                for old_document in prior_documents:
+                    extraction = latest.get(old_document.id)
+                    if not should_supersede_document(
+                        old_document.status,
+                        extraction.status if extraction else None,
+                        extraction.review_status if extraction else None,
+                    ):
+                        continue
+                    old_status = _enum_value(old_document.status)
+                    old_document.status = DocumentStatus.SUPERSEDED
+                    self.db.add(
+                        CustomerAuditLog(
+                            tenant_id=self.tenant_id,
+                            customer_id=customer_id,
+                            user_id=user_id,
+                            resource_type="customer_document",
+                            resource_id=old_document.id,
+                            action="SUPERSEDE DOCUMENT",
+                            old_value={"status": str(old_status)},
+                            new_value={
+                                "status": DocumentStatus.SUPERSEDED.value,
+                                "replaced_by_document_id": str(document.id),
+                            },
+                        )
+                    )
 
             self.db.add(
                 CustomerAuditLog(

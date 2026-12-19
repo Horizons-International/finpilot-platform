@@ -136,7 +136,10 @@
   }
 
   function isCurrentEvidence(document) {
-    return !["REJECTED", "EXPIRED"].includes(normalize(document.verification_case_status));
+    const documentStatus = normalize(document.status);
+    const caseStatus = normalize(document.verification_case_status);
+    return !["SUPERSEDED", "REJECTED", "EXPIRED"].includes(documentStatus) &&
+      !["REJECTED", "EXPIRED"].includes(caseStatus);
   }
 
   function countDocuments(category) {

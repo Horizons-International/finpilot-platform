@@ -13,10 +13,15 @@ from app.models.document import CustomerDocument
 from app.models.workflow import Workflow, WorkflowExecution, WorkflowStepExecution
 from app.schemas.branch_fast_track import (
     BranchFastTrackCompleteRequest,
+    BranchFastTrackEscalationRequest,
+    BranchFastTrackEscalationResponse,
     BranchFastTrackPolicyResponse,
 )
 from app.schemas.document_fraud_analysis import DocumentFraudAnalysisResponse
 from app.schemas.workflow import WorkflowExecutionResponse
+from app.services.async_branch_fast_track_escalation_service import (
+    AsyncBranchFastTrackEscalationService,
+)
 from app.services.async_branch_fast_track_service import (
     AsyncBranchFastTrackService,
 )
@@ -24,6 +29,7 @@ from app.services.async_document_processing_service import (
     AsyncDocumentFraudAnalysisService,
 )
 from app.utils.enums import (
+    DocumentStatus,
     UserRole,
     WorkflowExecutionStatus,
     WorkflowStepExecutionStatus,
@@ -153,6 +159,7 @@ async def analyze_branch_onboarding_documents(
         select(CustomerDocument.id).where(
             CustomerDocument.tenant_id == tenant_id,
             CustomerDocument.customer_id == customer_id,
+            CustomerDocument.status != DocumentStatus.SUPERSEDED,
         )
     )
     document_ids = list(document_result.all())
@@ -183,7 +190,7 @@ async def analyze_branch_onboarding_documents(
 
 
 @router.post(
-    "/{customer_id}/onboarding/branch-fast-track/complete",
+    "/customers/{customer_id}/onboarding/branch-fast-track/complete",
     response_model=APIResponse[WorkflowExecutionResponse],
     status_code=status.HTTP_200_OK,
     summary="Complete an eligible branch onboarding without a separate Compliance step",
@@ -272,4 +279,42 @@ async def complete_branch_fast_track(
             "Customer onboarding completed through the branch fast-track process."
         ),
         data=WorkflowExecutionResponse.model_validate(execution),
+    )
+
+
+@router.post(
+    "/customers/{customer_id}/onboarding/branch-fast-track/escalate",
+    response_model=APIResponse[BranchFastTrackEscalationResponse],
+    status_code=status.HTTP_200_OK,
+    summary="Send an onboarding identity exception to an independent Reviewer",
+)
+async def escalate_branch_fast_track_exception(
+    customer_id: UUID,
+    payload: BranchFastTrackEscalationRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: dict[str, Any] = Depends(
+        require_async_roles(
+            UserRole.CUSTOMER_ONBOARDING_OFFICER,
+            resource_type="customer_onboarding",
+        )
+    ),
+) -> APIResponse[BranchFastTrackEscalationResponse]:
+    actor_id = UUID(current_user["sub"])
+    tenant_id = UUID(current_user["tenant_id"])
+    db.info["tenant_user_id"] = actor_id
+    db.info["tenant_user_email"] = current_user.get("email")
+    service = AsyncBranchFastTrackEscalationService(db, tenant_id)
+    result = await service.escalate(
+        customer_id=customer_id,
+        actor_id=actor_id,
+        actor_email=current_user["email"],
+        request=payload,
+        ip_address=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+    )
+    return APIResponse(
+        success=True,
+        message="The onboarding exception was sent to an independent Reviewer.",
+        data=result,
     )

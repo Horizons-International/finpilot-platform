@@ -67,12 +67,13 @@ async def require_case_documents_approved(
     reviewer_id: UUID | None = None,
     require_pending: bool = False,
 ) -> None:
-    """Validate that every document attached to this tenant's case is approved."""
+    # Validate that every active document attached to this tenant's case is approved.
     from sqlalchemy import select
 
     from app.models.document import CustomerDocument
     from app.models.document_extraction import DocumentExtraction
     from app.models.verification_case import IdentityVerificationCase
+    from app.utils.enums import DocumentStatus
     from app.utils.errors import bad_request, not_found
 
     case = await db.scalar(
@@ -99,6 +100,7 @@ async def require_case_documents_approved(
                 CustomerDocument.tenant_id == tenant_id,
                 CustomerDocument.customer_id == customer_id,
                 CustomerDocument.verification_case_id == verification_case_id,
+                CustomerDocument.status != DocumentStatus.SUPERSEDED,
             )
             .order_by(CustomerDocument.created_at.asc())
         )
