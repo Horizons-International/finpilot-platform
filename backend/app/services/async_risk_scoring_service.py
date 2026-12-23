@@ -1,4 +1,4 @@
-"""Native-async customer risk scoring and assessment-history persistence."""
+"""Native-async customer risk scoring, preview and assessment-history persistence."""
 
 from datetime import datetime, timezone
 from typing import Any
@@ -13,7 +13,7 @@ from app.models.customer_risk_profile import CustomerRiskProfile
 from app.models.risk_score_threshold import RiskScoreThreshold
 from app.models.risk_scoring_rule import RiskScoringRule
 from app.services.async_audit_service import AsyncAuditService
-from app.services.risk_scoring_engine import RiskScoringEngine
+from app.services.risk_scoring_engine import RiskScoreResult, RiskScoringEngine
 from app.utils.enums import AuditEventType
 from app.utils.errors import not_found
 
@@ -28,6 +28,59 @@ class AsyncRiskScoringService:
         self.tenant_id = tenant_id
         self.engine = RiskScoringEngine()
         self.audit = AsyncAuditService(db)
+
+    async def _load_active_rules(self) -> list[RiskScoringRule]:
+        result = await self.db.scalars(
+            select(RiskScoringRule)
+            .where(
+                RiskScoringRule.tenant_id == self.tenant_id,
+                RiskScoringRule.is_active.is_(True),
+            )
+            .order_by(RiskScoringRule.priority.asc(), RiskScoringRule.created_at.asc())
+        )
+        return list(result.all())
+
+    async def _load_active_thresholds(self) -> list[RiskScoreThreshold]:
+        tenant_thresholds = list(
+            (
+                await self.db.scalars(
+                    select(RiskScoreThreshold)
+                    .where(
+                        RiskScoreThreshold.tenant_id == self.tenant_id,
+                        RiskScoreThreshold.is_active.is_(True),
+                    )
+                    .order_by(RiskScoreThreshold.min_score.asc())
+                )
+            ).all()
+        )
+        if tenant_thresholds:
+            return tenant_thresholds
+
+        return list(
+            (
+                await self.db.scalars(
+                    select(RiskScoreThreshold)
+                    .where(
+                        RiskScoreThreshold.tenant_id.is_(None),
+                        RiskScoreThreshold.is_active.is_(True),
+                    )
+                    .order_by(RiskScoreThreshold.min_score.asc())
+                )
+            ).all()
+        )
+
+    async def preview(
+        self,
+        *,
+        factors: dict[str, Any],
+    ) -> RiskScoreResult:
+        rules = await self._load_active_rules()
+        thresholds = await self._load_active_thresholds()
+        return self.engine.calculate(
+            factors=factors,
+            rules=rules,
+            thresholds=thresholds,
+        )
 
     async def calculate_and_store(
         self,
@@ -52,24 +105,8 @@ class AsyncRiskScoringService:
         if customer_id_row is None:
             raise not_found("Customer")
 
-        rules_result = await self.db.scalars(
-            select(RiskScoringRule)
-            .where(
-                RiskScoringRule.tenant_id == self.tenant_id,
-                RiskScoringRule.is_active.is_(True),
-            )
-            .order_by(RiskScoringRule.priority.asc(), RiskScoringRule.created_at.asc())
-        )
-        threshold_result = await self.db.scalars(
-            select(RiskScoreThreshold)
-            .where(RiskScoreThreshold.is_active.is_(True))
-            .order_by(RiskScoreThreshold.min_score.asc())
-        )
-        result = self.engine.calculate(
-            factors=factors,
-            rules=list(rules_result.all()),
-            thresholds=list(threshold_result.all()),
-        )
+        result = await self.preview(factors=factors)
+
         now = datetime.now(timezone.utc)
         assessment_id = uuid4()
         profile = await self.db.scalar(
@@ -89,6 +126,10 @@ class AsyncRiskScoringService:
                     "rule_id": rule.rule_id,
                     "factor_key": rule.factor_key,
                     "score_points": rule.score_points,
+                    "label": rule.label,
+                    "operator": rule.operator,
+                    "expected_value": rule.expected_value,
+                    "description": rule.description,
                 }
                 for rule in result.applied_rules
             ],
@@ -114,8 +155,8 @@ class AsyncRiskScoringService:
             profile.assessment_source = assessment_source
             profile.calculation_details = calculation_details
             event_type = AuditEventType.CUSTOMER_RISK_PROFILE_UPDATED
-        await self.db.flush()
 
+        await self.db.flush()
         self.db.add(
             CustomerRiskAssessmentHistory(
                 tenant_id=self.tenant_id,

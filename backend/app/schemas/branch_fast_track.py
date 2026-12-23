@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.schemas.risk_factor_catalogue import RiskFactorCatalogueEntryResponse
+
 
 class BranchFastTrackExceptionType(StrEnum):
     """Controlled exception reasons available to the onboarding officer."""
@@ -26,6 +28,9 @@ class BranchFastTrackPolicyResponse(BaseModel):
     enabled: bool
     max_risk_score: int | None = None
     risk_factor_keys: list[str] = Field(default_factory=list)
+    risk_factors: list[RiskFactorCatalogueEntryResponse] = Field(default_factory=list)
+    unsupported_factor_keys: list[str] = Field(default_factory=list)
+    policy_version: str | None = None
 
 
 class BranchFastTrackEscalationRequest(BaseModel):

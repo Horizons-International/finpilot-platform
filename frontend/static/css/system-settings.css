@@ -65,3 +65,44 @@
   .settings-table thead { display: none; }
   .settings-action-group { justify-content: flex-start; }
 }
+
+/* Risk-scoring configuration */
+.risk-factor-group-row td {
+  padding: 10px 15px;
+  border-bottom-color: #e3eaf2;
+  color: #31445c;
+  background: #f4f7fb;
+  font-size: .69rem;
+  font-weight: 800;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.risk-legacy-badge {
+  display: inline-block;
+  padding: 1px 8px;
+  margin-left: 6px;
+  border-radius: 10px;
+  background: #fde8e8;
+  color: #9b1c1c;
+  font-size: .62rem;
+  font-weight: 800;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  vertical-align: middle;
+}
+
+/* Risk-level thresholds */
+.threshold-level {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 10px;
+  font-size: .68rem;
+  font-weight: 800;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.threshold-level-low { background: #e6f4ea; color: #1e7e34; }
+.threshold-level-medium { background: #fff4db; color: #8a5a00; }
+.threshold-level-high { background: #fde8e8; color: #9b1c1c; }
+.threshold-level-critical { background: #2b1b1b; color: #ffd6d6; }

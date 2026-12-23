@@ -1,3 +1,5 @@
+import hashlib
+import json
 from typing import Any, Protocol
 from uuid import UUID
 
@@ -18,6 +20,7 @@ from app.schemas.branch_fast_track import (
     BranchFastTrackPolicyResponse,
 )
 from app.schemas.document_fraud_analysis import DocumentFraudAnalysisResponse
+from app.schemas.risk_factor_catalogue import RiskFactorCatalogueEntryResponse
 from app.schemas.workflow import WorkflowExecutionResponse
 from app.services.async_branch_fast_track_escalation_service import (
     AsyncBranchFastTrackEscalationService,
@@ -28,6 +31,7 @@ from app.services.async_branch_fast_track_service import (
 from app.services.async_document_processing_service import (
     AsyncDocumentFraudAnalysisService,
 )
+from app.services.risk_factor_catalogue import get_risk_factor_definition
 from app.utils.enums import (
     DocumentStatus,
     UserRole,
@@ -53,18 +57,65 @@ def _service(db: AsyncSession, user: dict[str, Any]) -> AsyncBranchFastTrackServ
     return AsyncBranchFastTrackService(db, UUID(user["tenant_id"]))
 
 
+def _policy_details(
+    policy: Any,
+) -> tuple[bool, list[str], list[RiskFactorCatalogueEntryResponse]]:
+    entries: list[RiskFactorCatalogueEntryResponse] = []
+    unsupported: set[str] = set()
+    for key in policy.risk_factor_keys:
+        definition = get_risk_factor_definition(key)
+        if definition is None:
+            unsupported.add(key)
+            continue
+        entries.append(
+            RiskFactorCatalogueEntryResponse.model_validate(definition.to_dict())
+        )
+        if not definition.selectable_for_new_rules:
+            unsupported.add(key)
+    usable = bool(
+        policy.enabled
+        and policy.max_risk_score is not None
+        and policy.risk_factor_keys
+        and not unsupported
+    )
+    return usable, sorted(unsupported), entries
+
+
+def _policy_version(policy: Any) -> str:
+    """Stable hash of the policy fields that affect branch fast-track eligibility.
+
+    The officer form includes this token so the backend can detect a stale
+    form without needing to compare the full key set on every request.
+    """
+    payload = {
+        "enabled": bool(policy.enabled),
+        "max_risk_score": policy.max_risk_score,
+        "risk_factor_keys": sorted(policy.risk_factor_keys),
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _require_usable_policy(policy: Any) -> None:
+    usable, unsupported, _ = _policy_details(policy)
+    if not usable:
+        if unsupported:
+            raise forbidden(
+                "Branch fast-track is unavailable because active risk rules "
+                "contain deprecated or unsupported factors: "
+                + ", ".join(unsupported)
+                + "."
+            )
+        raise forbidden("Branch fast-track onboarding is not enabled for this tenant.")
+
+
 def _promote_identity_step_for_branch_fast_track(
     identity_step: IdentityWorkflowStepLike | None,
     *,
     policy_enabled: bool,
     actor_is_starter: bool,
 ) -> bool:
-    """Allow the initiating branch officer to own only the active identity step.
-
-    The branch completion service still applies its full risk/evidence gates. This
-    helper does not authorize ordinary workflow advancement or change the shared
-    workflow definition.
-    """
+    """Allow the initiating branch officer to own only the active identity step."""
     if (
         not policy_enabled
         or not actor_is_starter
@@ -93,13 +144,17 @@ async def get_branch_fast_track_policy(
     ),
 ) -> APIResponse[BranchFastTrackPolicyResponse]:
     policy = await _service(db, current_user).get_policy()
+    usable, unsupported, entries = _policy_details(policy)
     return APIResponse(
         success=True,
         message="Branch fast-track onboarding policy retrieved successfully.",
         data=BranchFastTrackPolicyResponse(
-            enabled=policy.enabled,
+            enabled=usable,
             max_risk_score=policy.max_risk_score,
             risk_factor_keys=list(policy.risk_factor_keys),
+            risk_factors=entries,
+            unsupported_factor_keys=unsupported,
+            policy_version=_policy_version(policy),
         ),
     )
 
@@ -124,8 +179,7 @@ async def analyze_branch_onboarding_documents(
     tenant_id = UUID(current_user["tenant_id"])
     service = _service(db, current_user)
     policy = await service.get_policy()
-    if not policy.enabled:
-        raise forbidden("Branch fast-track onboarding is not enabled for this tenant.")
+    _require_usable_policy(policy)
 
     customer = await db.scalar(
         select(Customer).where(
@@ -196,9 +250,7 @@ async def analyze_branch_onboarding_documents(
     summary="Complete an eligible branch onboarding without a separate Compliance step",
     description=(
         "Completes a low-risk customer onboarding when the tenant has enabled "
-        "branch fast-track, the same officer performed the prior onboarding steps, "
-        "all document extractions are approved, the customer has a qualifying low-risk "
-        "profile, and no unresolved compliance case exists."
+        "branch fast-track and configured only supported system-owned risk factors."
     ),
 )
 async def complete_branch_fast_track(
@@ -217,50 +269,44 @@ async def complete_branch_fast_track(
     tenant_id = UUID(current_user["tenant_id"])
     service = _service(db, current_user)
 
-    # The standard workflow assigns Identity Verification to a Reviewer. When
-    # branch fast-track is explicitly enabled, the initiating Onboarding Officer
-    # performs this one narrow step through the dedicated, fully validated
-    # fast-track operation. Update only the active execution snapshot, not the
-    # shared workflow definition or ordinary Reviewer permissions. The service
-    # below still rechecks the policy, starter ownership, prior steps, evidence,
-    # authenticity results, risk score and compliance state before committing.
     policy = await service.get_policy()
-    if policy.enabled:
-        active_execution = await db.scalar(
-            select(WorkflowExecution)
-            .join(Workflow, Workflow.id == WorkflowExecution.workflow_id)
+    _require_usable_policy(policy)
+
+    active_execution = await db.scalar(
+        select(WorkflowExecution)
+        .join(Workflow, Workflow.id == WorkflowExecution.workflow_id)
+        .where(
+            WorkflowExecution.tenant_id == tenant_id,
+            WorkflowExecution.entity_type == "customer",
+            WorkflowExecution.entity_id == customer_id,
+            WorkflowExecution.status == WorkflowExecutionStatus.IN_PROGRESS,
+            WorkflowExecution.started_by == actor_id,
+            Workflow.name == "Customer Onboarding",
+            Workflow.tenant_id == tenant_id,
+        )
+        .with_for_update()
+    )
+    if active_execution is not None:
+        step_result = await db.scalars(
+            select(WorkflowStepExecution)
             .where(
-                WorkflowExecution.tenant_id == tenant_id,
-                WorkflowExecution.entity_type == "customer",
-                WorkflowExecution.entity_id == customer_id,
-                WorkflowExecution.status == WorkflowExecutionStatus.IN_PROGRESS,
-                WorkflowExecution.started_by == actor_id,
-                Workflow.name == "Customer Onboarding",
-                Workflow.tenant_id == tenant_id,
+                WorkflowStepExecution.tenant_id == tenant_id,
+                WorkflowStepExecution.workflow_execution_id == active_execution.id,
             )
+            .order_by(WorkflowStepExecution.order_number.asc())
             .with_for_update()
         )
-        if active_execution is not None:
-            step_result = await db.scalars(
-                select(WorkflowStepExecution)
-                .where(
-                    WorkflowStepExecution.tenant_id == tenant_id,
-                    WorkflowStepExecution.workflow_execution_id == active_execution.id,
-                )
-                .order_by(WorkflowStepExecution.order_number.asc())
-                .with_for_update()
-            )
-            steps = list(step_result.all())
-            identity_step = next(
-                (step for step in steps if step.step_name == "Identity Verification"),
-                None,
-            )
-            if _promote_identity_step_for_branch_fast_track(
-                identity_step,
-                policy_enabled=policy.enabled,
-                actor_is_starter=active_execution.started_by == actor_id,
-            ):
-                await db.flush()
+        steps = list(step_result.all())
+        identity_step = next(
+            (step for step in steps if step.step_name == "Identity Verification"),
+            None,
+        )
+        if _promote_identity_step_for_branch_fast_track(
+            identity_step,
+            policy_enabled=True,
+            actor_is_starter=active_execution.started_by == actor_id,
+        ):
+            await db.flush()
 
     ip_address = request.client.host if request.client else None
     user_agent = request.headers.get("user-agent")
@@ -268,7 +314,7 @@ async def complete_branch_fast_track(
         customer_id=customer_id,
         actor_id=actor_id,
         actor_role=UserRole(current_user["role"]),
-        email=current_user["email"],
+        email=str(current_user.get("email") or ""),
         notes=payload.notes,
         ip_address=ip_address,
         user_agent=user_agent,
@@ -308,7 +354,7 @@ async def escalate_branch_fast_track_exception(
     result = await service.escalate(
         customer_id=customer_id,
         actor_id=actor_id,
-        actor_email=current_user["email"],
+        actor_email=str(current_user.get("email") or ""),
         request=payload,
         ip_address=request.client.host if request.client else None,
         user_agent=request.headers.get("user-agent"),
