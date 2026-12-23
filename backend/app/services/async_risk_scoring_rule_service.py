@@ -8,6 +8,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.risk_scoring_rule import RiskScoringRule
 from app.schemas.risk_scoring import RiskScoringRuleCreate, RiskScoringRuleUpdate
 from app.services.async_audit_service import AsyncAuditService
+from app.services.risk_factor_catalogue import (
+    get_risk_factor_definition,
+    validate_risk_factor_rule,
+)
 from app.utils.enums import AuditEventType
 from app.utils.errors import bad_request, not_found
 
@@ -43,6 +47,15 @@ class AsyncRiskScoringRuleService:
         ip_address: str | None,
         user_agent: str | None,
     ) -> RiskScoringRule:
+        try:
+            validate_risk_factor_rule(
+                factor_key=data.factor_key,
+                operator=data.operator,
+                expected_value=data.expected_value,
+            )
+        except ValueError as exc:
+            raise bad_request(str(exc)) from exc
+
         rule = RiskScoringRule(
             tenant_id=self.tenant_id,
             factor_key=data.factor_key,
@@ -93,6 +106,51 @@ class AsyncRiskScoringRuleService:
         update_data = data.model_dump(exclude_unset=True)
         if not update_data:
             raise bad_request("At least one field must be provided for update.")
+
+        current_definition = get_risk_factor_definition(rule.factor_key)
+        is_legacy = (
+            current_definition is None
+            or not current_definition.selectable_for_new_rules
+        )
+        if is_legacy:
+            forbidden_fields = set(update_data) - {
+                "description",
+                "priority",
+                "is_active",
+            }
+            if forbidden_fields:
+                raise bad_request(
+                    "This is a legacy or unsupported risk rule. Its scoring "
+                    "settings cannot be edited. Deactivate it and create a "
+                    "replacement rule using a supported catalogue factor."
+                )
+            if update_data.get("is_active") is True and not rule.is_active:
+                raise bad_request(
+                    "A legacy or unsupported risk rule cannot be activated."
+                )
+        else:
+            if (
+                "factor_key" in update_data
+                and update_data["factor_key"] != rule.factor_key
+            ):
+                missing = {"operator", "expected_value"} - set(update_data)
+                if missing:
+                    raise bad_request(
+                        "Changing factor_key requires providing operator "
+                        "and expected_value together."
+                    )
+            merged = {
+                "factor_key": update_data.get("factor_key", rule.factor_key),
+                "operator": update_data.get("operator", rule.operator),
+                "expected_value": update_data.get(
+                    "expected_value", rule.expected_value
+                ),
+            }
+            try:
+                validate_risk_factor_rule(**merged)
+            except ValueError as exc:
+                raise bad_request(str(exc)) from exc
+
         for field, value in update_data.items():
             if field not in {"tenant_id", "id"}:
                 setattr(rule, field, value)
@@ -123,6 +181,14 @@ class AsyncRiskScoringRuleService:
         rule = await self._get(rule_id, for_update=True)
         if rule.is_active == is_active:
             raise bad_request("Risk scoring rule is already in this status.")
+        definition = get_risk_factor_definition(rule.factor_key)
+        if is_active and (
+            definition is None or not definition.selectable_for_new_rules
+        ):
+            raise bad_request(
+                "A legacy or unsupported risk rule cannot be reactivated. "
+                "Create a replacement rule with a supported catalogue factor."
+            )
         rule.is_active = is_active
         await self.db.flush()
         await self.audit.log_event(

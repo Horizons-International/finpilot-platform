@@ -18,6 +18,7 @@ from app.api.aml_investigation_assistant import (
 from app.api.aml_rules import router as aml_rules_router
 from app.api.api_keys import router as api_keys_router
 from app.api.audit_events import router as audit_events_router
+from app.api.audit_logs import router as audit_logs_router
 from app.api.auth import router as auth_router
 from app.api.billing import router as billing_router
 from app.api.branch_fast_track import router as branch_fast_track_router
@@ -53,6 +54,9 @@ from app.api.knowledge_documents import router as knowledge_documents_router
 from app.api.metrics import router as metrics_router
 from app.api.notifications import router as notifications_router
 from app.api.ocr import router as ocr_router
+from app.api.onboarding_verification_approval import (
+    router as onboarding_verification_approval_router,
+)
 from app.api.operations_analytics import router as operations_analytics_router
 from app.api.organizations import router as organizations_router
 from app.api.partner_onboarding import router as partner_onboarding_router
@@ -62,6 +66,7 @@ from app.api.rag import router as rag_router
 from app.api.report_exports import router as report_exports_router
 from app.api.reports import router as reports_router
 from app.api.risk_predictions import router as risk_predictions_router
+from app.api.risk_score_thresholds import router as risk_score_thresholds_router
 from app.api.risk_scoring import router as risk_scoring_router
 from app.api.risk_scoring_rules import router as risk_scoring_rules_router
 from app.api.sales_demo import router as sales_demo_router
@@ -223,6 +228,7 @@ app.include_router(webhooks_router)
 app.include_router(integrations_router)
 app.include_router(health_router)
 app.include_router(audit_events_router)
+app.include_router(audit_logs_router)
 app.include_router(profile_router)
 app.include_router(users_router)
 app.include_router(tenants_router)
@@ -257,6 +263,7 @@ app.include_router(developer_portal_router)
 app.include_router(risk_scoring_router)
 app.include_router(risk_predictions_router)
 app.include_router(risk_scoring_rules_router)
+app.include_router(risk_score_thresholds_router)
 app.include_router(aml_rules_router)
 app.include_router(transaction_monitoring_router)
 app.include_router(transaction_risk_analysis_router)
@@ -267,6 +274,7 @@ app.include_router(verification_cases_router)
 app.include_router(verification_case_assignments_router)
 app.include_router(verification_reviews_router)
 app.include_router(verification_document_type_router)
+app.include_router(onboarding_verification_approval_router)
 app.include_router(ai_prompts_router)
 app.include_router(ai_assistant_router)
 app.include_router(ai_risk_recommendations_router)

@@ -13,7 +13,10 @@
   <link href="/static/css/system-settings.css" rel="stylesheet">
   <script src="/static/js/api.js" defer></script>
   <script src="/static/js/auth.js" defer></script>
+  <script src="/static/js/toast.js" defer></script>
   <script src="/static/js/system-settings.js" defer></script>
+  <script src="/static/js/risk-scoring-thresholds.js" defer></script>
+  <script src="/static/js/risk-scoring-settings.js" defer></script>
 </head>
 <body class="app-page" id="system-settings-page">
   <div class="app-shell">
@@ -76,7 +79,6 @@
           <div class="connection-pill"><span class="status-dot"></span><span id="settings-connection">Connecting…</span></div>
         </div>
 
-        <div id="settings-alert" class="alert d-none" role="alert" aria-live="polite"></div>
         <section id="settings-denied" class="content-card d-none" aria-live="polite">
           <h2 class="h5">Administrator access required</h2>
           <p class="mb-0 text-secondary">Only tenant Administrators can view or change system configurations.</p>
@@ -144,6 +146,110 @@
             </div>
           </section>
 
+          <section class="content-card mb-4" id="risk-scoring-section" aria-labelledby="risk-scoring-title">
+            <div class="settings-section-heading">
+              <div>
+                <p class="eyebrow">CUSTOMER RISK SCORING</p>
+                <h2 id="risk-scoring-title">Risk-scoring rules</h2>
+                <p class="text-secondary mb-0">Define the institution's risk rules and activate them. Every matching active rule contributes its score points; matching rules are additive.</p>
+              </div>
+              <div class="d-flex flex-wrap align-items-center justify-content-end gap-2">
+                <span id="risk-rules-state" class="settings-state-pill">Loading…</span>
+                <button class="btn btn-primary" type="button" id="add-risk-rule">+ Add rule</button>
+              </div>
+            </div>
+            <div id="risk-scoring-banner" class="alert alert-warning d-none" role="alert"></div>
+            <div class="table-responsive settings-table-wrap">
+              <table class="table align-middle settings-table mb-0">
+                <thead>
+                  <tr>
+                    <th>Factor key</th>
+                    <th>Operator</th>
+                    <th>Expected value</th>
+                    <th class="text-end">Points</th>
+                    <th class="text-end">Priority</th>
+                    <th>Status</th>
+                    <th class="text-end">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="risk-rule-rows">
+                  <tr><td colspan="7" class="settings-empty">Loading risk-scoring rules…</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div id="risk-rule-empty" class="settings-empty d-none">
+              <strong>No risk-scoring rules configured</strong>
+              <span>Add a rule to start scoring customers during onboarding.</span>
+            </div>
+            <div class="settings-list-footer">
+              <span id="risk-rule-count">—</span>
+              <span>Rules are scoped to your authenticated tenant.</span>
+            </div>
+          </section>
+
+          <section class="content-card mb-4" id="risk-thresholds-section" aria-labelledby="risk-thresholds-title">
+            <div class="settings-section-heading">
+              <div>
+                <p class="eyebrow">RISK-LEVEL THRESHOLDS</p>
+                <h2 id="risk-thresholds-title">Risk-level thresholds</h2>
+                <p class="text-secondary mb-0">
+                  Define the score bands that map a risk score to LOW, MEDIUM, HIGH or CRITICAL.
+                  Tenant-specific thresholds override the global defaults.
+                </p>
+              </div>
+              <div class="d-flex flex-wrap align-items-center justify-content-end gap-2">
+                <span id="thresholds-state" class="settings-state-pill">Loading…</span>
+                <button class="btn btn-primary" type="button" id="add-threshold">+ Add threshold</button>
+              </div>
+            </div>
+
+            <div id="threshold-source-note" class="small text-secondary mb-3"></div>
+
+            <h3 class="fs-6 mb-2">Tenant-specific thresholds</h3>
+            <div class="table-responsive settings-table-wrap">
+              <table class="table align-middle settings-table mb-0">
+                <thead>
+                  <tr>
+                    <th>Risk level</th>
+                    <th class="text-end">Min score</th>
+                    <th class="text-end">Max score</th>
+                    <th>Status</th>
+                    <th class="text-end">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="threshold-tenant-rows">
+                  <tr><td colspan="5" class="settings-empty">Loading thresholds…</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div id="threshold-tenant-empty" class="settings-empty d-none">
+              <strong>No tenant-specific thresholds</strong>
+              <span>Add one to override the global defaults.</span>
+            </div>
+
+            <h3 class="fs-6 mb-2 mt-4">Global defaults</h3>
+            <div class="table-responsive settings-table-wrap">
+              <table class="table align-middle settings-table mb-0">
+                <thead>
+                  <tr>
+                    <th>Risk level</th>
+                    <th class="text-end">Min score</th>
+                    <th class="text-end">Max score</th>
+                    <th>Status</th>
+                    <th class="text-end">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="threshold-global-rows">
+                  <tr><td colspan="5" class="settings-empty">Loading global defaults…</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div id="threshold-global-empty" class="settings-empty d-none">
+              <strong>No global defaults</strong>
+              <span>Tenant-specific thresholds must cover all possible scores.</span>
+            </div>
+          </section>
+
           <section class="content-card" aria-labelledby="configuration-list-title">
             <div class="settings-section-heading mb-3">
               <div><p class="eyebrow">TENANT CONFIGURATION</p><h2 id="configuration-list-title">All configurations</h2><p class="text-secondary mb-0">Create, edit, activate, deactivate and audit configuration records.</p></div>
@@ -204,5 +310,133 @@
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/js/bootstrap.bundle.min.js"
           integrity="sha384-WyOxWvTyr1QaMPfiPJSv76iReVthorl5uWlFtZPyK0IEB0hGzo9y5Bp9mYanr8Bu"
           crossorigin="anonymous"></script>
+          
+  <div class="modal fade" id="risk-rule-modal" tabindex="-1" aria-labelledby="risk-rule-modal-title" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+      <div class="modal-content settings-modal">
+        <form id="risk-rule-form">
+          <div class="modal-header">
+            <div>
+              <p class="eyebrow mb-1">RISK SCORING</p>
+              <h2 class="modal-title fs-5" id="risk-rule-modal-title">Add risk-scoring rule</h2>
+            </div>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body">
+            <div id="risk-rule-form-alert" class="alert alert-danger d-none" role="alert"></div>
+            <div class="row g-3">
+              <div class="col-12 col-md-6">
+                <label class="form-label" for="risk-rule-factor-key">Factor</label>
+                <select class="form-select" id="risk-rule-factor-key" name="factor_key" required></select>
+                <div class="form-text">Only supported catalogue factors are selectable for new rules.</div>
+              </div>
+              <div class="col-12 col-md-6">
+                <label class="form-label" for="risk-rule-operator">Operator</label>
+                <select class="form-select" id="risk-rule-operator" name="operator" required></select>
+              </div>
+              <div class="col-12" id="risk-rule-expected-value-field">
+                <label class="form-label" for="risk-rule-expected-value">Expected value</label>
+                <div id="risk-rule-expected-value-container"></div>
+                <div class="form-text" id="risk-rule-expected-value-help"></div>
+              </div>
+              <div class="col-12 col-md-4">
+                <label class="form-label" for="risk-rule-score-points">Score points</label>
+                <input class="form-control" type="number" id="risk-rule-score-points" name="score_points" min="0" step="1" required>
+                <div class="form-text">Points added when this rule matches.</div>
+              </div>
+              <div class="col-12 col-md-4">
+                <label class="form-label" for="risk-rule-priority">Priority</label>
+                <input class="form-control" type="number" id="risk-rule-priority" name="priority" step="1" value="0">
+                <div class="form-text">Display order (matching rules are additive).</div>
+              </div>
+              <div class="col-12 col-md-4 d-flex align-items-end">
+                <div class="form-check form-switch settings-switch mb-2">
+                  <input class="form-check-input" type="checkbox" role="switch" id="risk-rule-active" name="is_active" checked>
+                  <label class="form-check-label fw-semibold" for="risk-rule-active">Active</label>
+                </div>
+              </div>
+              <div class="col-12">
+                <label class="form-label" for="risk-rule-description">Description</label>
+                <textarea class="form-control" id="risk-rule-description" name="description" rows="3" maxlength="1000" placeholder="Optional explanation of what this rule detects."></textarea>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="save-risk-rule">Create rule</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal fade" id="risk-rule-details-modal" tabindex="-1" aria-labelledby="risk-rule-details-title" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+      <div class="modal-content settings-modal">
+        <div class="modal-header">
+          <div>
+            <p class="eyebrow mb-1">RISK SCORING RULE</p>
+            <h2 class="modal-title fs-5" id="risk-rule-details-title">Rule details</h2>
+            <p class="small text-secondary mb-0" id="risk-rule-details-key"></p>
+          </div>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <dl class="row mb-0" id="risk-rule-details-body"></dl>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal fade" id="threshold-modal" tabindex="-1" aria-labelledby="threshold-modal-title" aria-hidden="true">
+    <div class="modal-dialog">
+      <div class="modal-content settings-modal">
+        <form id="threshold-form">
+          <div class="modal-header">
+            <div>
+              <p class="eyebrow mb-1">RISK SCORING</p>
+              <h2 class="modal-title fs-5" id="threshold-modal-title">Add risk-level threshold</h2>
+            </div>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body">
+            <div id="threshold-form-alert" class="alert alert-danger d-none" role="alert"></div>
+            <div class="row g-3">
+              <div class="col-12">
+                <label class="form-label" for="threshold-risk-level">Risk level</label>
+                <select class="form-select" id="threshold-risk-level" required>
+                  <option value="LOW">LOW</option>
+                  <option value="MEDIUM">MEDIUM</option>
+                  <option value="HIGH">HIGH</option>
+                  <option value="CRITICAL">CRITICAL</option>
+                </select>
+              </div>
+              <div class="col-6">
+                <label class="form-label" for="threshold-min-score">Minimum score</label>
+                <input class="form-control" type="number" id="threshold-min-score" min="0" step="1" required>
+              </div>
+              <div class="col-6">
+                <label class="form-label" for="threshold-max-score">Maximum score</label>
+                <input class="form-control" type="number" id="threshold-max-score" min="0" step="1" required>
+              </div>
+              <div class="col-12">
+                <div class="form-check form-switch settings-switch">
+                  <input class="form-check-input" type="checkbox" role="switch" id="threshold-active" checked>
+                  <label class="form-check-label fw-semibold" for="threshold-active">Active</label>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="save-threshold">Create threshold</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
 </body>
 </html>

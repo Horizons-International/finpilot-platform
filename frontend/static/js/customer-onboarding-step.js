@@ -498,13 +498,31 @@
       });
     }
     container.appendChild(list);
-    appendLinkCard(
-      container,
-      "Identity and authenticity checks",
-      "Use the branch verification tools for eligible low-risk customers. Cases requiring independent review must be assigned to and decided by an authorized Reviewer. This page only displays case outcomes; it does not grant case-decision rights.",
-      "/verification?customer_id=" + encodeURIComponent(state.customerId),
-      "Open verification tools"
-    );
+    // Inline risk assessment and verification approval
+    const riskApprovalContainer = document.createElement("div");
+    riskApprovalContainer.id = "onboarding-verification-risk-approval";
+    riskApprovalContainer.className = "mb-3";
+    container.appendChild(riskApprovalContainer);
+
+    // Pass the identity verification case IDs to the approval UI.
+    // If your state exposes cases under a different name (e.g. state.cases),
+    // adjust the line below to reference the correct array.
+    const verificationCases =
+      (state && (state.verificationCases || state.verification_cases)) || [];
+    const identityCaseIds = verificationCases
+      .filter(function (item) {
+        return item && item.verification_type === "IDENTITY";
+      })
+      .map(function (item) {
+        return item.id;
+      });
+
+    if (window.FinPilotOnboardingVerification) {
+      window.FinPilotOnboardingVerification.mount(riskApprovalContainer, {
+        customerId: state.customerId,
+        caseIds: identityCaseIds,
+      });
+    }
     createAcknowledgement(container, "I confirmed that every required verification case is approved, or that the customer was completed through an authorized branch fast-track action.");
     // A rejected/expired case remains in the audit history. Evaluate the
     // newest case for each verification type so a properly opened replacement

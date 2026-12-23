@@ -46,3 +46,5 @@ test_storage/
 *.mypy-fix.bak
 *.before_lifecycle_fix.bak
 /docker/.env
+
+dummy_database/

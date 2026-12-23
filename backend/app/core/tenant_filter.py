@@ -11,6 +11,7 @@ be converted to ORM/Core statements or be explicitly reviewed and opted out.
 """
 
 import re
+from functools import lru_cache
 from typing import Any, cast
 from uuid import UUID
 
@@ -25,6 +26,37 @@ from app.core.database import Base
 
 _SKIP_REASON_OPTION = "tenant_scope_reason"
 _SKIP_FILTER_OPTION = "skip_tenant_filter"
+_EXEMPT_ATTR = "__tenant_filter_exempt__"
+
+
+@lru_cache(maxsize=1)
+def _exempt_tenant_table_names() -> frozenset[str]:
+    """Return table names explicitly exempted from automatic tenant filtering."""
+    exempt: set[str] = set()
+    for mapper in Base.registry.mappers:
+        cls = mapper.class_
+        if not getattr(cls, _EXEMPT_ATTR, False):
+            continue
+        table = getattr(cls, "__table__", None)
+        if table is not None:
+            exempt.add(table.name)
+    return frozenset(exempt)
+
+
+def _is_exempt_table(element: Any, exempt: frozenset[str]) -> bool:
+    """Return True if a FROM element resolves to a tenant-filter-exempt table."""
+    seen: set[int] = set()
+    current = element
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        name = getattr(current, "name", None)
+        if isinstance(name, str) and name in exempt:
+            return True
+        original = getattr(current, "original", None)
+        if original is None or original is current:
+            return False
+        current = original
+    return False
 
 
 def _tenant_mappers(state: ORMExecuteState) -> tuple[type, ...]:
@@ -33,6 +65,7 @@ def _tenant_mappers(state: ORMExecuteState) -> tuple[type, ...]:
         mapper.class_
         for mapper in state.all_mappers
         if hasattr(mapper.class_, "tenant_id")
+        and not getattr(mapper.class_, _EXEMPT_ATTR, False)
     )
 
 
@@ -87,6 +120,9 @@ def _tenant_tables_in_from(from_clause: Any) -> tuple[Any, ...]:
         )
 
     if _select_element(from_clause) is not None:
+        return ()
+
+    if _is_exempt_table(from_clause, _exempt_tenant_table_names()):
         return ()
 
     columns = getattr(from_clause, "c", None)

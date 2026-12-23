@@ -52,6 +52,10 @@
   }
 
   function showAlert(message, kind) {
+    if (window.FinPilotToast) {
+      window.FinPilotToast.show(message, kind || "success");
+      return;
+    }
     const node = byId("settings-alert");
     if (!node) return;
     node.className = "alert alert-" + (kind || "danger");
@@ -514,6 +518,7 @@
       }
       populateHeader(user);
       byId("settings-workspace").classList.remove("d-none");
+      window.dispatchEvent(new CustomEvent("finpilot:settings-ready"));
       await loadConfigurations();
     } catch (error) {
       if (error && error.status === 401) {

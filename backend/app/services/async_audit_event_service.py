@@ -22,6 +22,7 @@ class AsyncAuditEventService:
         self,
         *,
         action: str | None = None,
+        action_prefix: str | None = None,
         entity_type: str | None = None,
         entity_id: UUID | None = None,
         user_id: UUID | None = None,
@@ -38,8 +39,19 @@ class AsyncAuditEventService:
             raise ValueError("start_at cannot be later than end_at")
 
         conditions = [AuditEvent.tenant_id == self.tenant_id]
+
         if action:
             conditions.append(AuditEvent.action == action.strip().upper())
+
+        if action_prefix:
+            prefix = action_prefix.strip().upper()
+            if not prefix:
+                raise ValueError("action_prefix cannot be blank")
+            escaped = (
+                prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            )
+            conditions.append(AuditEvent.action.like(escaped + "%", escape="\\"))
+
         if entity_type:
             conditions.append(AuditEvent.entity_type == entity_type.strip())
         if entity_id is not None:
@@ -55,6 +67,7 @@ class AsyncAuditEventService:
             await self.db.scalar(select(func.count(AuditEvent.id)).where(*conditions))
             or 0
         )
+
         result = await self.db.scalars(
             select(AuditEvent)
             .where(*conditions)
