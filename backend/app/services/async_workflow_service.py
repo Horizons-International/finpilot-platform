@@ -29,6 +29,9 @@ from app.schemas.workflow import (
 )
 from app.services.async_audit_service import AsyncAuditService
 from app.services.async_notification_service import AsyncNotificationService
+from app.services.async_verification_mode_policy import (
+    is_single_employee_mode_enabled,
+)
 from app.services.customer_onboarding_step_validation import (
     validate_customer_onboarding_step_advance,
 )
@@ -67,6 +70,28 @@ class AsyncWorkflowService:
         self.workflow_audit_repository = AsyncWorkflowAuditLogRepository(db, tenant_id)
         self.audit = AsyncAuditService(db)
         self.notifications = AsyncNotificationService(db, tenant_id)
+
+    async def _actor_may_execute_step(
+        self, step_assigned_role: str, actor_role: UserRole
+    ) -> bool:
+        """Return True when the actor is allowed to act on this step.
+
+        Administrators may act on any step. The role the step is assigned to
+        may always act. In single-employee verification mode a Customer
+        Onboarding Officer may additionally act on steps assigned to the
+        Compliance Officer, so a tenant that has opted in can run the whole
+        onboarding workflow with one operator.
+        """
+        if actor_role == UserRole.ADMINISTRATOR:
+            return True
+        if actor_role.value == step_assigned_role:
+            return True
+        if (
+            actor_role == UserRole.CUSTOMER_ONBOARDING_OFFICER
+            and step_assigned_role == UserRole.COMPLIANCE_OFFICER.value
+        ):
+            return await is_single_employee_mode_enabled(self.db, self.tenant_id)
+        return False
 
     async def _get_editable_workflow(self, workflow_id: UUID) -> Workflow:
         workflow = await self.repository.get_by_id(workflow_id)
@@ -118,11 +143,10 @@ class AsyncWorkflowService:
             )
         )
 
-    @staticmethod
-    def _validate_step_actor(step: WorkflowStep, actor_role: UserRole) -> None:
-        if actor_role == UserRole.ADMINISTRATOR:
-            return
-        if step.assigned_role != actor_role.value:
+    async def _validate_step_actor(
+        self, step: WorkflowStep, actor_role: UserRole
+    ) -> None:
+        if not await self._actor_may_execute_step(step.assigned_role, actor_role):
             raise forbidden("You do not have permission to execute this workflow step.")
 
     async def _evaluate_workflow_sla(
@@ -441,7 +465,7 @@ class AsyncWorkflowService:
         steps = await self.repository.get_steps(workflow.id)
         if not steps:
             raise bad_request("Workflow contains no steps.")
-        self._validate_step_actor(steps[0], actor_role)
+        await self._validate_step_actor(steps[0], actor_role)
         now = utc_now()
         due_date = to_utc(data.due_date) if data.due_date is not None else None
         entity_type = data.entity_type.strip()
@@ -533,9 +557,8 @@ class AsyncWorkflowService:
         )
         if current_step is None:
             raise bad_request("Workflow execution has no active step.")
-        if (
-            actor_role.value != current_step.assigned_role
-            and actor_role != UserRole.ADMINISTRATOR
+        if not await self._actor_may_execute_step(
+            current_step.assigned_role, actor_role
         ):
             raise forbidden(
                 "You are not authorized to complete the current workflow step."
@@ -710,7 +733,7 @@ class AsyncWorkflowService:
         )
         if current_step is None:
             raise bad_request("The workflow execution does not have an active step.")
-        self._validate_step_actor_from_snapshot(current_step, actor_role)
+        await self._validate_step_actor_from_snapshot(current_step, actor_role)
 
         now = utc_now()
         current_step.status = WorkflowStepExecutionStatus.FAILED
@@ -784,7 +807,9 @@ class AsyncWorkflowService:
             (
                 step
                 for step in sorted(
-                    step_executions, key=lambda item: item.order_number, reverse=True
+                    step_executions,
+                    key=lambda item: item.order_number,
+                    reverse=True,
                 )
                 if step.status == WorkflowStepExecutionStatus.FAILED
             ),
@@ -792,7 +817,7 @@ class AsyncWorkflowService:
         )
         if failed_step is None:
             raise bad_request("The workflow execution does not have a failed step.")
-        self._validate_step_actor_from_snapshot(failed_step, actor_role)
+        await self._validate_step_actor_from_snapshot(failed_step, actor_role)
 
         failed_step.status = WorkflowStepExecutionStatus.IN_PROGRESS
         failed_step.started_at = utc_now()
@@ -813,13 +838,12 @@ class AsyncWorkflowService:
         await self.db.commit()
         return await self.get_execution(execution.id)
 
-    @staticmethod
-    def _validate_step_actor_from_snapshot(
-        step_execution: WorkflowStepExecution, actor_role: UserRole
+    async def _validate_step_actor_from_snapshot(
+        self, step_execution: WorkflowStepExecution, actor_role: UserRole
     ) -> None:
-        if actor_role == UserRole.ADMINISTRATOR:
-            return
-        if step_execution.assigned_role != actor_role.value:
+        if not await self._actor_may_execute_step(
+            step_execution.assigned_role, actor_role
+        ):
             raise forbidden("You do not have permission to execute this workflow step.")
 
     async def get_audit_history(self, execution_id: UUID) -> list[WorkflowAuditLog]:

@@ -71,6 +71,7 @@ async def _branch_factors(
     customer_id: UUID,
     submitted_factors: dict[str, Any],
 ) -> dict[str, Any]:
+    del user_id
     active_execution = await db.scalar(
         select(WorkflowExecution)
         .join(Workflow, Workflow.id == WorkflowExecution.workflow_id)
@@ -79,15 +80,16 @@ async def _branch_factors(
             WorkflowExecution.entity_type == "customer",
             WorkflowExecution.entity_id == customer_id,
             WorkflowExecution.status == WorkflowExecutionStatus.IN_PROGRESS,
-            WorkflowExecution.started_by == user_id,
             Workflow.name == "Customer Onboarding",
             Workflow.tenant_id == tenant_id,
         )
+        .order_by(WorkflowExecution.started_at.desc())
+        .limit(1)
     )
     if active_execution is None:
         raise bad_request(
-            "Start the Customer Onboarding workflow with this account before "
-            "calculating its branch risk assessment."
+            "Start the Customer Onboarding workflow for this customer "
+            "before calculating its branch risk assessment."
         )
 
     factor_result = await db.scalars(
@@ -218,15 +220,16 @@ async def calculate_customer_risk_score(
                 WorkflowExecution.entity_type == "customer",
                 WorkflowExecution.entity_id == customer_id,
                 WorkflowExecution.status == WorkflowExecutionStatus.IN_PROGRESS,
-                WorkflowExecution.started_by == user_id,
                 Workflow.name == "Customer Onboarding",
                 Workflow.tenant_id == tenant_id,
             )
+            .order_by(WorkflowExecution.started_at.desc())
+            .limit(1)
         )
         if active_execution is None:
             raise bad_request(
-                "Start the Customer Onboarding workflow with this account before "
-                "calculating its branch risk assessment."
+                "Start the Customer Onboarding workflow for this customer "
+                "before calculating its branch risk assessment."
             )
 
         existing_profile = await db.scalar(

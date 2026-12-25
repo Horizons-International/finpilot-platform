@@ -58,3 +58,4 @@ class CustomerOnboardingProgressResponse(BaseModel):
     document_category_counts: dict[str, int]
     verification_case_count: int
     verification_status_counts: dict[str, int]
+    single_employee_mode_enabled: bool = False

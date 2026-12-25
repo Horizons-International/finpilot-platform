@@ -291,3 +291,39 @@ def test_reviewer_cannot_call_branch_approval_endpoint(
         json={"notes": "Reviewer should not be able to call this."},
     )
     assert response.status_code == 403
+
+
+def test_officer_can_approve_not_started_case(
+    client, create_test_user, db_session, cleanup_verification_approval
+):
+    officer = create_test_user(
+        email=f"approve-verification-not-started-{uuid4()}@example.com",
+        role=UserRole.CUSTOMER_ONBOARDING_OFFICER,
+    )
+    authenticate_client(client, officer)
+
+    now = datetime.now(timezone.utc)
+    customer = _make_customer(db_session, officer.tenant_id)
+    _make_workflow(db_session, officer.tenant_id, customer, officer, started_at=now)
+    case = _make_case(
+        db_session,
+        officer.tenant_id,
+        customer,
+        status=VerificationStatus.NOT_STARTED,
+    )
+    _make_profile(
+        db_session,
+        officer.tenant_id,
+        customer,
+        risk_level=CustomerRiskLevel.LOW,
+        risk_score=15,
+        assessed_at=now,
+    )
+    db_session.commit()
+
+    response = client.post(
+        f"/api/v1/customers/{customer.id}/onboarding/verification-cases/{case.id}/approve",
+        json={"notes": "Branch verification completed and approved."},
+    )
+    assert response.status_code == 200
+    assert response.json()["data"]["status"] == "APPROVED"

@@ -8,7 +8,6 @@ from fastapi import HTTPException
 from app.services.customer_onboarding_step_validation import (
     STANDARD_ONBOARDING_STEP_ROLES,
     STANDARD_ONBOARDING_STEPS,
-    _require_identity_workflow_owner,
     validate_branch_fast_track_foundation,
     validate_standard_step_role_snapshots,
 )
@@ -89,29 +88,6 @@ def test_noncanonical_step_sequence_is_rejected() -> None:
 
     assert exc_info.value.status_code == 400
     assert "seven-step sequence" in str(exc_info.value.detail)
-
-
-def test_identity_step_can_only_be_resumed_by_workflow_owner() -> None:
-    from uuid import uuid4
-
-    owner_id = uuid4()
-    other_officer_id = uuid4()
-
-    execution = WorkflowExecutionStub(started_by=owner_id)
-
-    _require_identity_workflow_owner(
-        execution=execution,
-        actor_id=owner_id,
-    )
-
-    with pytest.raises(HTTPException) as exc_info:
-        _require_identity_workflow_owner(
-            execution=execution,
-            actor_id=other_officer_id,
-        )
-
-    assert exc_info.value.status_code == 403
-    assert "who started this workflow" in str(exc_info.value.detail)
 
 
 class _Rows:

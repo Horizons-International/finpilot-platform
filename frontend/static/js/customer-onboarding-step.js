@@ -28,6 +28,7 @@
     profileSaved: false,
     acknowledgement: false,
     isLoading: false,
+    singleEmployeeMode: false,
   };
 
   const byId = function (id) { return document.getElementById(id); };
@@ -74,8 +75,20 @@
 
   function roleCanAdvance(step) {
     if (!state.user || !step) return false;
-    return normalize(state.user.role) === "ADMINISTRATOR" ||
-      normalize(state.user.role) === normalize(step.assigned_role || STEPS[state.selectedIndex].defaultRole);
+    const userRole = normalize(state.user.role);
+    const stepRole = normalize(
+      step.assigned_role || STEPS[state.selectedIndex].defaultRole
+    );
+    if (userRole === "ADMINISTRATOR") return true;
+    if (userRole === stepRole) return true;
+    if (
+      state.singleEmployeeMode &&
+      userRole === "CUSTOMERONBOARDINGOFFICER" &&
+      stepRole === "COMPLIANCEOFFICER"
+    ) {
+      return true;
+    }
+    return false;
   }
 
   async function request(path, options) {
@@ -453,16 +466,50 @@
     return match ? Number(counts[match] || 0) : 0;
   }
 
-  function renderDocumentUpload(container) {
+  async function refreshDocumentUploadState() {
+    if (state.selectedIndex !== 3) return;
+    try {
+      state.progress = await request(customerPath("/onboarding/progress"));
+    } catch (_error) {
+      return;
+    }
+    const nextReady = categoryCount("IDENTITY") > 0 && categoryCount("ADDRESS") > 0;
+    if (nextReady === state.stepDataReady) {
+      updateAdvanceState();
+      return;
+    }
+    const wasAcknowledged = state.acknowledgement === true;
+    state.stepDataReady = nextReady;
+    await renderSelectedStep();
+    if (wasAcknowledged) {
+      const checkbox = document.querySelector(
+        "#step-content .step-checklist input[type='checkbox']"
+      );
+      if (checkbox) {
+        checkbox.checked = true;
+        state.acknowledgement = true;
+        updateAdvanceState();
+      }
+    }
+  }
+
+  async function renderDocumentUpload(container) {
+    try {
+      state.progress = await request(customerPath("/onboarding/progress"));
+    } catch (_error) {
+      // Keep the previous snapshot if the refresh fails.
+    }
     const identity = categoryCount("IDENTITY");
     const address = categoryCount("ADDRESS");
     const grid = make("div", "step-count-grid");
-    [[identity, "Identity documents"], [address, "Address documents"], [state.progress.document_count || 0, "Total documents"]].forEach(function (item) {
+    [[identity, "Identity documents"], [address, "Address documents"],
+     [state.progress.document_count || 0, "Total documents"]].forEach(function (item) {
       const card = make("div", "step-count-item");
       card.append(make("strong", "", String(item[0])), make("small", "", item[1]));
       grid.appendChild(card);
     });
     container.appendChild(grid);
+
     appendLinkCard(
       container,
       "Collect and review documents",
@@ -470,16 +517,43 @@
       "/customers/" + encodeURIComponent(state.customerId) + "/onboarding/documents",
       "Open document collection"
     );
-    createAcknowledgement(container, "I confirmed that the required identity and address documents have been uploaded and reviewed.");
+    createAcknowledgement(
+      container,
+      "I confirmed that the required identity and address documents have been uploaded and reviewed."
+    );
     state.stepDataReady = identity > 0 && address > 0;
     if (!state.stepDataReady) {
-      container.appendChild(make("div", "alert alert-warning mb-0", "Upload at least one identity document and one proof-of-address document before advancing."));
+      container.appendChild(make("div", "alert alert-warning mb-0",
+        "Upload at least one identity document and one proof-of-address document before advancing."));
     }
   }
 
   async function loadVerificationCases() {
     state.verificationCases = await request(customerPath("/onboarding/verification-cases"));
     if (!Array.isArray(state.verificationCases)) state.verificationCases = [];
+  }
+
+  // A rejected/expired case remains in the audit history. Evaluate the newest
+  // case for each verification type so a properly opened replacement case can
+  // satisfy the identity-verification stage without deleting history.
+  function latestVerificationCases() {
+    const latestByType = new Map();
+    (state.verificationCases || [])
+      .slice()
+      .sort(function (a, b) {
+        return String(a.created_at || "").localeCompare(String(b.created_at || ""));
+      })
+      .forEach(function (item) {
+        latestByType.set(normalize(item.verification_type), item);
+      });
+    return Array.from(latestByType.values());
+  }
+
+  function computeVerificationDataReady() {
+    const latestCases = latestVerificationCases();
+    return latestCases.length > 0 && latestCases.every(function (item) {
+      return normalize(item.status) === "APPROVED";
+    });
   }
 
   function renderIdentityVerification(container) {
@@ -498,45 +572,39 @@
       });
     }
     container.appendChild(list);
-    // Inline risk assessment and verification approval
+
+    // Inline risk assessment and verification approval.
+    // The risk score is customer-level, so one assessment covers both the
+    // identity and the address verification cases. Both are approved together
+    // from the panel.
     const riskApprovalContainer = document.createElement("div");
     riskApprovalContainer.id = "onboarding-verification-risk-approval";
     riskApprovalContainer.className = "mb-3";
     container.appendChild(riskApprovalContainer);
 
-    // Pass the identity verification case IDs to the approval UI.
-    // If your state exposes cases under a different name (e.g. state.cases),
-    // adjust the line below to reference the correct array.
-    const verificationCases =
-      (state && (state.verificationCases || state.verification_cases)) || [];
-    const identityCaseIds = verificationCases
-      .filter(function (item) {
-        return item && item.verification_type === "IDENTITY";
-      })
-      .map(function (item) {
-        return item.id;
-      });
+    const latestCases = latestVerificationCases();
+    const verificationCaseIds = latestCases
+      .map(function (item) { return item.id; })
+      .filter(Boolean);
+    const caseStatuses = {};
+    latestCases.forEach(function (item) {
+      if (item && item.id && item.status) {
+        caseStatuses[item.id] = normalize(item.status);
+      }
+    });
 
     if (window.FinPilotOnboardingVerification) {
       window.FinPilotOnboardingVerification.mount(riskApprovalContainer, {
         customerId: state.customerId,
-        caseIds: identityCaseIds,
+        caseIds: verificationCaseIds,
+        caseStatuses: caseStatuses,
       });
     }
+
     createAcknowledgement(container, "I confirmed that every required verification case is approved, or that the customer was completed through an authorized branch fast-track action.");
-    // A rejected/expired case remains in the audit history. Evaluate the
-    // newest case for each verification type so a properly opened replacement
-    // case can satisfy the identity-verification stage without deleting history.
-    const latestByType = new Map();
-    cases.slice().sort(function (a, b) {
-      return String(a.created_at || "").localeCompare(String(b.created_at || ""));
-    }).forEach(function (item) {
-      latestByType.set(normalize(item.verification_type), item);
-    });
-    const latestCases = Array.from(latestByType.values());
-    state.stepDataReady = latestCases.length > 0 && latestCases.every(function (item) {
-      return normalize(item.status) === "APPROVED";
-    });
+
+    state.stepDataReady = computeVerificationDataReady();
+
     if (!state.stepDataReady) {
       container.appendChild(make("div", "alert alert-warning mb-0", "All required verification cases must be APPROVED before this step can be advanced. Pending, under-review or rejected cases need further action."));
     }
@@ -654,7 +722,7 @@
         state.stepDataReady = false;
       }
     } else if (index === 3) {
-      renderDocumentUpload(container);
+      await renderDocumentUpload(container);
     } else if (index === 4) {
       try {
         await loadVerificationCases();
@@ -716,6 +784,7 @@
       auth.getCurrentUser(),
     ]);
     state.progress = progress;
+    state.singleEmployeeMode = progress.single_employee_mode_enabled === true;
     state.customer = progress.customer;
     state.execution = progress.execution;
     state.user = user;
@@ -792,10 +861,38 @@
     try {
       await loadState();
       if (!state.execution) {
-        byId("workflow-start-card").classList.remove("d-none");
-        byId("workflow-main").classList.add("d-none");
-        byId("workflow-completed-card").classList.add("d-none");
-        return;
+        const role = normalize(state.user && state.user.role);
+        const canStart =
+          role === "ADMINISTRATOR" || role === "CUSTOMERONBOARDINGOFFICER";
+        if (!canStart) {
+          byId("workflow-start-card").classList.remove("d-none");
+          byId("workflow-main").classList.add("d-none");
+          byId("workflow-completed-card").classList.add("d-none");
+          return;
+        }
+        // Auto-start so the staff-assisted create flow goes straight to
+        // Step 1 (Create Account) instead of an extra confirmation screen.
+        try {
+          await request(customerPath("/onboarding"), {
+            method: "POST",
+            body: { intake_channel: "STAFF_ASSISTED" },
+          });
+          await loadState();
+        } catch (error) {
+          const message = String((error && error.message) || "");
+          if (!/already in progress/i.test(message)) {
+            showAlert(
+              message || "Could not start the onboarding workflow.",
+              "danger"
+            );
+            byId("workflow-start-card").classList.remove("d-none");
+            byId("workflow-main").classList.add("d-none");
+            byId("workflow-completed-card").classList.add("d-none");
+            return;
+          }
+          // A concurrent submit already created the execution; reload and go on.
+          await loadState();
+        }
       }
       byId("workflow-start-card").classList.add("d-none");
       if (String(state.execution.status || "").toUpperCase() === "COMPLETED") {
@@ -849,6 +946,23 @@
     window.addEventListener("finpilot:session-expired", function () { window.location.replace("/"); });
     byId("start-workflow-button").addEventListener("click", startWorkflow);
     byId("advance-step-button").addEventListener("click", advanceCurrentStep);
+
+    window.addEventListener("finpilot:verification-approved", async function () {
+      if (state.selectedIndex !== 4) return;
+      try {
+        await loadVerificationCases();
+        state.stepDataReady = computeVerificationDataReady();
+        updateAdvanceState();
+      } catch (_error) {
+        // Keep the existing button state if the refresh fails.
+      }
+    });
+
+    window.addEventListener("focus", refreshDocumentUploadState);
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "visible") refreshDocumentUploadState();
+    });
+
     await boot(true);
   }
 

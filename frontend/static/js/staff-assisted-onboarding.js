@@ -138,7 +138,6 @@
     hideAlert("page-alert");
     const form = byId("customer-profile-form");
     if (!form.reportValidity()) return;
-
     const button = byId("create-customer-submit");
     button.disabled = true;
     button.textContent = "Creating profile…";
@@ -151,16 +150,14 @@
         throw new Error("The API did not return the new customer ID. Check the customer directory before trying again.");
       }
       state.customer = customer;
-      renderCustomerSummary();
-      byId("profile-section").classList.add("d-none");
-      byId("onboarding-workspace").classList.remove("d-none");
-      setStage("documents");
-      await Promise.allSettled([
-        startOrLoadWorkflow(),
-        loadDocumentTypes(),
-        loadVerificationCases(),
-      ]);
-      await loadAllDocuments();
+
+      // Hand off to the seven-step onboarding stepper. The stepper's
+      // Create Account step confirms the newly created profile and lets the
+      // officer continue through the canonical workflow steps.
+      window.location.assign(
+        "/customers/" + encodeURIComponent(customer.id) + "/onboarding"
+      );
+      return;
     } catch (error) {
       showAlert("page-alert", error.message || "Could not create the customer profile.", "danger");
       button.disabled = false;
