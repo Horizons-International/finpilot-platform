@@ -6,6 +6,7 @@ not LOW must be sent to Compliance via the existing
 ``POST .../onboarding/branch-fast-track/escalate`` endpoint.
 """
 
+from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
@@ -40,6 +41,7 @@ router = APIRouter(
 )
 
 _APPROVABLE_STATUSES = {
+    VerificationStatus.NOT_STARTED,
     VerificationStatus.PENDING,
     VerificationStatus.UNDER_REVIEW,
 }
@@ -96,7 +98,7 @@ async def approve_verification_case(
     if case.status not in _APPROVABLE_STATUSES:
         raise bad_request(
             f"Cannot approve a verification case in status '{case.status.value}'. "
-            "Only PENDING or UNDER_REVIEW cases can be approved."
+            "Only NOT_STARTED, PENDING, or UNDER_REVIEW cases can be approved."
         )
 
     active_execution = await db.scalar(
@@ -107,14 +109,15 @@ async def approve_verification_case(
             WorkflowExecution.entity_type == "customer",
             WorkflowExecution.entity_id == customer_id,
             WorkflowExecution.status == WorkflowExecutionStatus.IN_PROGRESS,
-            WorkflowExecution.started_by == user_id,
             Workflow.name == "Customer Onboarding",
             Workflow.tenant_id == tenant_id,
         )
+        .order_by(WorkflowExecution.started_at.desc())
+        .limit(1)
     )
     if active_execution is None:
         raise forbidden(
-            "Start the Customer Onboarding workflow with this account before "
+            "Start the Customer Onboarding workflow for this customer before "
             "approving verification cases."
         )
 
@@ -141,8 +144,10 @@ async def approve_verification_case(
             "Recalculate the risk assessment before approving."
         )
 
+    now = datetime.now(timezone.utc)
     previous_status = case.status
     case.status = VerificationStatus.APPROVED
+    case.completed_at = now
     await db.flush()
 
     audit = AsyncAuditService(db)

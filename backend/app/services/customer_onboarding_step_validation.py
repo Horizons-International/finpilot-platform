@@ -7,15 +7,17 @@ validation path and does not call the ordinary step-advance operation.
 """
 
 from collections.abc import Sequence
-from typing import Any, Protocol
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.audit_event import AuditEvent
 from app.models.compliance_case import ComplianceCase
 from app.models.customer import Customer
 from app.models.customer_address import CustomerAddress
+from app.models.customer_risk_profile import CustomerRiskProfile
 from app.models.document import CustomerDocument
 from app.models.document_extraction import DocumentExtraction
 from app.models.user import User
@@ -24,7 +26,9 @@ from app.models.verification_document_type import VerificationDocumentType
 from app.models.verification_review import VerificationReview
 from app.models.workflow import Workflow, WorkflowExecution, WorkflowStepExecution
 from app.utils.enums import (
+    AuditEventType,
     ComplianceCaseStatus,
+    CustomerRiskLevel,
     CustomerStatus,
     DocumentCategory,
     DocumentStatus,
@@ -68,13 +72,6 @@ _ACTIVE_COMPLIANCE_STATUSES = (
     ComplianceCaseStatus.UNDER_REVIEW,
     ComplianceCaseStatus.ESCALATED,
 )
-
-
-class WorkflowExecutionOwner(Protocol):
-    """Minimum interface required for workflow ownership validation."""
-
-    @property
-    def started_by(self) -> UUID | None: ...
 
 
 def _value(value: Any) -> Any:
@@ -137,23 +134,64 @@ async def _require_customer(
     return customer
 
 
-def _require_identity_workflow_owner(
-    *, execution: WorkflowExecutionOwner, actor_id: UUID
-) -> None:
-    """Keep identity work with the officer who owns this onboarding execution."""
-    if actor_id != execution.started_by:
-        raise forbidden(
-            "Only the Customer Onboarding Officer who started this workflow "
-            "can complete its Identity Verification step after an exception review."
-        )
-
-
 def _require_decision_notes(notes: str | None, step_name: str) -> None:
     if notes is None or len(notes.strip()) < 10:
         raise bad_request(
             f"Record at least 10 characters of decision notes before completing "
             f"the '{step_name}' step."
         )
+
+
+async def _customer_has_any_compliance_case(
+    db: AsyncSession, tenant_id: UUID, customer_id: UUID
+) -> bool:
+    """Return True when any compliance case exists for this customer.
+
+    We deliberately treat any case - open, under review, resolved, or closed -
+    as "there is something Compliance looked at." The resolution reason on a
+    closed case captures why it was closed, but the onboarding officer's
+    disposition note is still the record of why the customer is approved now.
+    """
+    case_id = await db.scalar(
+        select(ComplianceCase.id)
+        .where(
+            ComplianceCase.tenant_id == tenant_id,
+            ComplianceCase.customer_id == customer_id,
+        )
+        .limit(1)
+    )
+    return case_id is not None
+
+
+async def _customer_risk_is_low(
+    db: AsyncSession, tenant_id: UUID, customer_id: UUID
+) -> bool:
+    """Return True when the customer's current risk assessment is LOW.
+
+    A customer with no risk profile yet is treated as not-LOW so the decision
+    note is still required on the first pass.
+    """
+    risk_level = await db.scalar(
+        select(CustomerRiskProfile.risk_level).where(
+            CustomerRiskProfile.tenant_id == tenant_id,
+            CustomerRiskProfile.customer_id == customer_id,
+        )
+    )
+    return risk_level == CustomerRiskLevel.LOW
+
+
+async def _notes_required_for_compliance_decision(
+    db: AsyncSession, tenant_id: UUID, customer_id: UUID
+) -> bool:
+    """Return True when the Compliance Review / Approved decision needs a note.
+
+    Notes are optional only for the routine case: no compliance cases exist
+    for this customer and the current risk assessment is LOW. Any compliance
+    history, or any non-LOW risk level, requires a recorded decision note.
+    """
+    if await _customer_has_any_compliance_case(db, tenant_id, customer_id):
+        return True
+    return not await _customer_risk_is_low(db, tenant_id, customer_id)
 
 
 async def _require_primary_address(
@@ -288,6 +326,55 @@ async def _require_approved_document_evidence(
         )
 
 
+async def _require_branch_low_risk_approval(
+    db: AsyncSession,
+    *,
+    tenant_id: UUID,
+    identity_case_id: UUID,
+    execution: WorkflowExecution,
+) -> bool:
+    """Return True when the case was validly approved by the branch low-risk flow.
+
+    The branch approval endpoint sets the case to APPROVED directly (no
+    VerificationReview row) and writes an audit event
+    ``VERIFICATION_CASE_APPROVED_BY_BRANCH_OFFICER`` whose metadata records the
+    risk level and score. We accept that audit record as evidence only when:
+
+    * it was recorded after this onboarding execution started;
+    * its metadata says ``risk_level == LOW``;
+    * the approving user is an active Customer Onboarding Officer or
+      Administrator in the same tenant.
+    """
+    if execution.started_at is None:
+        return False
+
+    branch_approved = await db.scalar(
+        select(AuditEvent.id)
+        .join(User, User.id == AuditEvent.user_id)
+        .where(
+            AuditEvent.tenant_id == tenant_id,
+            AuditEvent.action
+            == AuditEventType.VERIFICATION_CASE_APPROVED_BY_BRANCH_OFFICER.value,
+            AuditEvent.entity_type == "verification_case",
+            AuditEvent.entity_id == identity_case_id,
+            AuditEvent.timestamp >= execution.started_at,
+            AuditEvent.event_metadata["extra_metadata"]["risk_level"].astext
+            == CustomerRiskLevel.LOW.value,
+            User.tenant_id == tenant_id,
+            User.role.in_(
+                (
+                    UserRole.CUSTOMER_ONBOARDING_OFFICER.value,
+                    UserRole.ADMINISTRATOR.value,
+                )
+            ),
+            User.status == UserStatus.ACTIVE,
+            User.is_deleted.is_(False),
+        )
+        .limit(1)
+    )
+    return branch_approved is not None
+
+
 async def _require_independently_approved_verification_cases(
     db: AsyncSession,
     *,
@@ -295,11 +382,15 @@ async def _require_independently_approved_verification_cases(
     customer_id: UUID,
     execution: WorkflowExecution,
 ) -> None:
-    """Require the latest identity case to be approved by an independent Reviewer.
+    """Require the latest identity case to be approved by an independent Reviewer
+    or by a valid low-risk branch approval.
 
     Address evidence is validated through the approved document-extraction gate
     and the Address Collection step. The independent Reviewer decision is for
-    identity verification, which is the exception hand-off controlled here.
+    identity verification, which is the exception hand-off controlled here. The
+    branch low-risk path bypasses the Reviewer decision when the case was
+    approved via the dedicated onboarding approval endpoint and recorded in the
+    audit trail.
     """
     identity_case = await db.scalar(
         select(IdentityVerificationCase)
@@ -342,11 +433,22 @@ async def _require_independently_approved_verification_cases(
         )
         .limit(1)
     )
-    if independently_approved is None:
-        raise bad_request(
-            "The latest identity verification case needs an APPROVE decision from "
-            "an active Reviewer who is not the employee who started onboarding."
-        )
+    if independently_approved is not None:
+        return
+
+    if await _require_branch_low_risk_approval(
+        db,
+        tenant_id=tenant_id,
+        identity_case_id=identity_case.id,
+        execution=execution,
+    ):
+        return
+
+    raise bad_request(
+        "The latest identity verification case needs an APPROVE decision from "
+        "an active Reviewer who is not the employee who started onboarding, or "
+        "a valid low-risk branch approval recorded in the audit trail."
+    )
 
 
 async def _require_no_open_compliance_cases(
@@ -440,7 +542,10 @@ async def validate_customer_onboarding_step_advance(
         return
 
     if step_name == "Identity Verification":
-        _require_identity_workflow_owner(execution=execution, actor_id=actor_id)
+        # Any Customer Onboarding Officer (or Administrator) in the tenant may
+        # complete Identity Verification while the onboarding execution is
+        # active. The previous "only the starter" guard blocked officers who
+        # took over a workflow started by another user.
         if actor_role not in {
             UserRole.CUSTOMER_ONBOARDING_OFFICER,
             UserRole.ADMINISTRATOR,
@@ -461,7 +566,11 @@ async def validate_customer_onboarding_step_advance(
         return
 
     if step_name == "Compliance Review":
-        _require_decision_notes(notes, step_name)
+        # Notes are optional only for the routine case: no compliance cases and
+        # a LOW risk assessment. Any compliance history or non-LOW risk keeps
+        # the note requirement.
+        if await _notes_required_for_compliance_decision(db, tenant_id, customer_id):
+            _require_decision_notes(notes, step_name)
         await _require_primary_address(db, tenant_id, customer_id)
         await _require_approved_document_evidence(db, tenant_id, customer_id)
         await _require_independently_approved_verification_cases(
@@ -474,7 +583,8 @@ async def validate_customer_onboarding_step_advance(
         return
 
     if step_name == "Approved":
-        _require_decision_notes(notes, step_name)
+        if await _notes_required_for_compliance_decision(db, tenant_id, customer_id):
+            _require_decision_notes(notes, step_name)
         completed_steps = {
             step.step_name
             for step in step_executions

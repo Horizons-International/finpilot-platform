@@ -6,6 +6,7 @@
     container: null,
     customerId: null,
     caseIds: [],
+    caseStatuses: {},
     policy: null,
     riskAssessment: null,
     busy: false,
@@ -47,9 +48,11 @@
   function formatExpected(value) {
     if (value === null || value === undefined || value === "") return "—";
     if (Array.isArray(value)) {
-      return value.map(function (v) {
-        return typeof v === "object" && v !== null ? JSON.stringify(v) : String(v);
-      }).join(", ");
+      return value
+        .map(function (v) {
+          return typeof v === "object" && v !== null ? JSON.stringify(v) : String(v);
+        })
+        .join(", ");
     }
     if (typeof value === "boolean") return value ? "true" : "false";
     return String(value);
@@ -64,10 +67,24 @@
     return true;
   }
 
+  function allCasesApproved() {
+    if (!state.caseIds.length) return false;
+    return state.caseIds.every(function (id) {
+      return state.caseStatuses[id] === "APPROVED";
+    });
+  }
+
+  function pendingCaseIds() {
+    return state.caseIds.filter(function (id) {
+      return state.caseStatuses[id] !== "APPROVED";
+    });
+  }
+
   function render() {
     if (!state.container) return;
     const policy = state.policy;
     const assessment = state.riskAssessment;
+    const approved = allCasesApproved();
 
     let html = `
       <div class="card border-0 shadow-sm mb-3">
@@ -77,7 +94,8 @@
             <h3 class="h5 mb-1">Risk-scored verification approval</h3>
             <p class="text-secondary small mb-0">
               Calculate the customer's risk score. Low-risk customers can be
-              approved here. Others must be sent to a Compliance Officer.
+              approved here for both identity and address verification. Others
+              must be sent to a Compliance Officer.
             </p>
           </div>
     `;
@@ -111,16 +129,26 @@
         </div>
       `;
     } else if (!assessment) {
-      html += `
-        <div class="alert alert-info">
-          <strong>Not yet assessed.</strong> Click below to calculate the risk
-          score using the customer's records.
-        </div>
-        <button class="btn btn-primary" type="button"
-                data-action="calculate" ${state.busy ? "disabled" : ""}>
-          Calculate risk score
-        </button>
-      `;
+      if (approved) {
+        html += `
+          <div class="alert alert-success">
+            <strong>Verification is already approved.</strong>
+            Tick the acknowledgement checkbox and click the Advance button to continue.
+          </div>
+        `;
+      } else {
+        html += `
+          <div class="alert alert-info">
+            <strong>Not yet assessed.</strong> Click below to calculate the risk
+            score using the customer's records. The score applies to both identity
+            and address verification.
+          </div>
+          <button class="btn btn-primary" type="button"
+                  data-action="calculate" ${state.busy ? "disabled" : ""}>
+            Calculate risk score
+          </button>
+        `;
+      }
     } else {
       const eligible = isEligible(assessment);
       const rules = Array.isArray(assessment.applied_rules)
@@ -157,12 +185,23 @@
       }
       html += `</div>`;
 
-      if (eligible) {
+      if (eligible && approved) {
+        html += `
+          <div class="alert alert-success mb-2">
+            <strong>Verification approved.</strong>
+            Tick the acknowledgement checkbox and click the Advance button to continue.
+          </div>
+          <button class="btn btn-outline-primary" type="button"
+                  data-action="recalculate" ${state.busy ? "disabled" : ""}>
+            Recalculate
+          </button>
+        `;
+      } else if (eligible) {
         html += `
           <div class="d-flex gap-2 flex-wrap">
             <button class="btn btn-success" type="button"
                     data-action="approve" ${state.busy ? "disabled" : ""}>
-              Approve verification and continue
+              Approve verification
             </button>
             <button class="btn btn-outline-primary" type="button"
                     data-action="recalculate" ${state.busy ? "disabled" : ""}>
@@ -220,6 +259,23 @@
       });
   }
 
+  async function loadCaseStatuses() {
+    try {
+      const cases = await state.api.request(
+        `/api/v1/customers/${encodeURIComponent(state.customerId)}/onboarding/verification-cases`
+      );
+      if (Array.isArray(cases)) {
+        cases.forEach(function (item) {
+          if (item && item.id && item.status) {
+            state.caseStatuses[item.id] = item.status;
+          }
+        });
+      }
+    } catch (_error) {
+      // Non-fatal: fall back to the statuses passed at mount.
+    }
+  }
+
   async function calculateRisk() {
     if (state.busy) return;
     if (!state.policy || !state.policy.risk_factor_keys) {
@@ -231,8 +287,6 @@
     render();
 
     try {
-      // For a Customer Onboarding Officer the backend discards factor values
-      // and rebuilds them from customer records. Only the keys are required.
       const factors = {};
       state.policy.risk_factor_keys.forEach(function (key) {
         factors[key] = null;
@@ -250,7 +304,7 @@
         }
       );
       state.riskAssessment = result;
-      toast("Risk score calculated.", "success");
+      toast("Risk score calculated for this customer.", "success");
     } catch (error) {
       toast(error.message || "Could not calculate risk score.", "danger");
     } finally {
@@ -262,7 +316,7 @@
   async function approveVerification() {
     if (state.busy || !isEligible(state.riskAssessment)) return;
     if (!state.caseIds.length) {
-      toast("No identity verification case found to approve.", "warning");
+      toast("No verification cases found to approve.", "warning");
       return;
     }
 
@@ -273,19 +327,28 @@
     let lastError = null;
 
     for (const caseId of state.caseIds) {
+      if (state.caseStatuses[caseId] === "APPROVED") {
+        approvedCount += 1;
+        continue;
+      }
       try {
         await state.api.request(
           `/api/v1/customers/${encodeURIComponent(state.customerId)}/onboarding/verification-cases/${encodeURIComponent(caseId)}/approve`,
           {
             method: "POST",
-            body: {
-              notes: "Approved via branch low-risk verification flow.",
-            },
+            body: { notes: "Approved via branch low-risk verification flow." },
           }
         );
+        state.caseStatuses[caseId] = "APPROVED";
         approvedCount += 1;
       } catch (error) {
-        lastError = error;
+        const message = error && error.message ? error.message : "";
+        if (/already.*APPROVED|in status 'APPROVED'/i.test(message)) {
+          state.caseStatuses[caseId] = "APPROVED";
+          approvedCount += 1;
+        } else {
+          lastError = error;
+        }
       }
     }
 
@@ -302,36 +365,28 @@
       return;
     }
 
+    const allDone = allCasesApproved();
     toast(
-      approvedCount === state.caseIds.length
-        ? "Verification approved. Advancing to the next step…"
-        : `${approvedCount} of ${state.caseIds.length} verification cases approved. Please review the remaining.`,
-      "success"
+      allDone
+        ? "Identity and address verification approved. Tick the acknowledgement and click Advance."
+        : `${approvedCount} of ${state.caseIds.length} verification cases approved.`,
+      allDone ? "success" : "warning"
     );
 
-    // Best-effort advance. If the endpoint name differs in your codebase,
-    // the officer can still click Continue on the step page.
-    try {
-      await state.api.request(
-        `/api/v1/customers/${encodeURIComponent(state.customerId)}/onboarding/advance`,
-        { method: "POST", body: {} }
-      );
-      window.setTimeout(function () {
-        window.location.reload();
-      }, 800);
-    } catch (_advanceError) {
-      toast(
-        "Verification approved. Click Continue to advance to the next step.",
-        "info"
-      );
-      render();
-    }
+    // Let the step page recompute stepDataReady and enable the Advance button.
+    window.dispatchEvent(
+      new CustomEvent("finpilot:verification-approved", {
+        detail: { caseIds: state.caseIds.slice(), caseStatuses: { ...state.caseStatuses } },
+      })
+    );
+
+    render();
   }
 
   async function escalateToCompliance() {
     if (state.busy) return;
     if (!state.caseIds.length) {
-      toast("No identity verification case found to escalate.", "warning");
+      toast("No verification case found to escalate.", "warning");
       return;
     }
 
@@ -350,22 +405,22 @@
     state.busy = true;
     render();
 
+    const targetId = pendingCaseIds()[0] || state.caseIds[0];
+
     try {
       await state.api.request(
         `/api/v1/customers/${encodeURIComponent(state.customerId)}/onboarding/branch-fast-track/escalate`,
         {
           method: "POST",
           body: {
-            verification_case_id: state.caseIds[0],
+            verification_case_id: targetId,
             exception_type: "HIGH_RISK_CUSTOMER",
             reason: reason,
           },
         }
       );
       toast("Verification case sent to Compliance.", "success");
-      window.setTimeout(function () {
-        window.location.reload();
-      }, 800);
+      window.setTimeout(function () { window.location.reload(); }, 800);
     } catch (error) {
       toast(error.message || "Could not send case to Compliance.", "danger");
       state.busy = false;
@@ -390,9 +445,7 @@
       return;
     }
     if (!container || !options || !options.customerId) {
-      console.warn(
-        "FinPilotOnboardingVerification.mount: container or customerId missing."
-      );
+      console.warn("FinPilotOnboardingVerification.mount: container or customerId missing.");
       return;
     }
 
@@ -404,6 +457,7 @@
           return typeof id === "string" && id.length > 0;
         })
       : findCaseIdsFromDom();
+    state.caseStatuses = Object.assign({}, options.caseStatuses || {});
     state.riskAssessment = null;
     state.busy = false;
 
@@ -416,6 +470,7 @@
       toast(error.message || "Could not load branch policy.", "danger");
     }
 
+    await loadCaseStatuses();
     render();
   }
 

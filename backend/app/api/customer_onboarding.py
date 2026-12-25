@@ -450,9 +450,6 @@ async def advance_onboarding(
         user_agent=user_agent,
     )
 
-    # Completing the final, Compliance-owned "Approved" step is the only
-    # ordinary workflow action that promotes the customer to VERIFIED. The
-    # status service records the status history, audit event and webhook.
     completed_steps = sorted(
         execution.step_executions, key=lambda item: item.order_number
     )

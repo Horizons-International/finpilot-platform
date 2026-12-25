@@ -108,6 +108,7 @@ class AsyncBranchFastTrackEscalationService:
     async def _require_owned_active_execution(
         self, *, customer_id: UUID, actor_id: UUID
     ) -> tuple[WorkflowExecution, list[WorkflowStepExecution]]:
+        del actor_id
         execution = await self.db.scalar(
             select(WorkflowExecution)
             .join(Workflow, Workflow.id == WorkflowExecution.workflow_id)
@@ -116,31 +117,14 @@ class AsyncBranchFastTrackEscalationService:
                 WorkflowExecution.entity_type == "customer",
                 WorkflowExecution.entity_id == customer_id,
                 WorkflowExecution.status == WorkflowExecutionStatus.IN_PROGRESS,
-                WorkflowExecution.started_by == actor_id,
                 Workflow.name == "Customer Onboarding",
                 Workflow.tenant_id == self.tenant_id,
             )
+            .order_by(WorkflowExecution.started_at.desc())
+            .limit(1)
             .with_for_update()
         )
         if execution is None:
-            other_execution = await self.db.scalar(
-                select(WorkflowExecution.id)
-                .join(Workflow, Workflow.id == WorkflowExecution.workflow_id)
-                .where(
-                    WorkflowExecution.tenant_id == self.tenant_id,
-                    WorkflowExecution.entity_type == "customer",
-                    WorkflowExecution.entity_id == customer_id,
-                    WorkflowExecution.status == WorkflowExecutionStatus.IN_PROGRESS,
-                    Workflow.name == "Customer Onboarding",
-                    Workflow.tenant_id == self.tenant_id,
-                )
-                .limit(1)
-            )
-            if other_execution is not None:
-                raise forbidden(
-                    "Only the Customer Onboarding Officer who started this active "
-                    "workflow can submit its exception hand-off."
-                )
             raise bad_request(
                 "There is no active Customer Onboarding workflow for this customer."
             )

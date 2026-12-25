@@ -4,7 +4,10 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Request, status
 
 from app.core.async_dependencies import get_async_compliance_service
-from app.core.async_security import require_async_roles
+from app.core.async_security import (
+    require_async_roles,
+    require_async_roles_or_single_employee_mode,
+)
 from app.core.responses import APIResponse
 from app.schemas.compliance_case import (
     ComplianceCaseAssignment,
@@ -123,7 +126,7 @@ async def get_compliance_case(
 async def get_customer_compliance_cases(
     customer_id: UUID,
     _: dict[str, Any] = Depends(
-        require_async_roles(
+        require_async_roles_or_single_employee_mode(
             UserRole.ADMINISTRATOR,
             UserRole.COMPLIANCE_OFFICER,
             UserRole.REVIEWER,
@@ -223,7 +226,7 @@ async def update_compliance_case_status(
     status_data: ComplianceCaseStatusUpdate,
     service: AsyncComplianceService = Depends(get_async_compliance_service),
     current_user: dict[str, Any] = Depends(
-        require_async_roles(
+        require_async_roles_or_single_employee_mode(
             UserRole.ADMINISTRATOR,
             UserRole.COMPLIANCE_OFFICER,
             resource_type="compliance_case",

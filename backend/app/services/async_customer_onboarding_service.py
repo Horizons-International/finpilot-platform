@@ -21,6 +21,7 @@ from app.schemas.workflow import (
     WorkflowExecutionCreate,
     WorkflowExecutionResponse,
 )
+from app.services.async_verification_mode_policy import is_single_employee_mode_enabled
 from app.services.async_workflow_service import AsyncWorkflowService
 from app.services.customer_onboarding_workflow_roles import (
     align_standard_customer_onboarding_roles,
@@ -350,6 +351,10 @@ class AsyncCustomerOnboardingService:
 
         context = execution.context if execution and execution.context else {}
         raw_channel = context.get("intake_channel")
+
+        single_employee_mode_enabled = await is_single_employee_mode_enabled(
+            self.db, self.tenant_id
+        )
         try:
             intake_channel = (
                 CustomerOnboardingIntakeChannel(raw_channel) if raw_channel else None
@@ -373,6 +378,7 @@ class AsyncCustomerOnboardingService:
             document_category_counts=document_category_counts,
             verification_case_count=sum(verification_status_counts.values()),
             verification_status_counts=verification_status_counts,
+            single_employee_mode_enabled=single_employee_mode_enabled,
         )
 
     async def _get_in_progress(self, customer_id: UUID) -> WorkflowExecution:
