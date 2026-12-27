@@ -29,6 +29,13 @@
     acknowledgement: false,
     isLoading: false,
     singleEmployeeMode: false,
+    documentTypes: [],
+    documents: [],
+    processing: new Set(),
+    reviewBundle: null,
+    previewUrl: null,
+    reviewDocumentId: null,
+    docUI: null,
   };
 
   const byId = function (id) { return document.getElementById(id); };
@@ -76,16 +83,10 @@
   function roleCanAdvance(step) {
     if (!state.user || !step) return false;
     const userRole = normalize(state.user.role);
-    const stepRole = normalize(
-      step.assigned_role || STEPS[state.selectedIndex].defaultRole
-    );
+    const stepRole = normalize(step.assigned_role || STEPS[state.selectedIndex].defaultRole);
     if (userRole === "ADMINISTRATOR") return true;
     if (userRole === stepRole) return true;
-    if (
-      state.singleEmployeeMode &&
-      userRole === "CUSTOMERONBOARDINGOFFICER" &&
-      stepRole === "COMPLIANCEOFFICER"
-    ) {
+    if (state.singleEmployeeMode && userRole === "CUSTOMERONBOARDINGOFFICER" && stepRole === "COMPLIANCEOFFICER") {
       return true;
     }
     return false;
@@ -97,6 +98,14 @@
 
   function customerPath(suffix) {
     return "/api/v1/customers/" + encodeURIComponent(state.customerId) + (suffix || "");
+  }
+
+  function documentPath(id, suffix) {
+    return "/api/v1/documents/" + encodeURIComponent(id) + (suffix || "");
+  }
+
+  function caseDocumentsPath(caseId) {
+    return customerPath("/verification-cases/" + encodeURIComponent(caseId) + "/documents");
   }
 
   function renderCustomerHeader() {
@@ -448,48 +457,619 @@
     createAcknowledgement(container, "I confirm that the saved primary address is the customer's current address and that it matches the information provided.");
   }
 
-  function appendLinkCard(container, title, description, href, buttonText) {
-    const card = make("div", "step-action-card");
-    card.appendChild(make("h3", "", title));
-    card.appendChild(make("p", "", description));
-    const link = make("a", "btn btn-outline-primary btn-sm", buttonText);
-    link.href = href;
-    link.target = "_blank";
-    link.rel = "noopener";
-    card.appendChild(link);
-    container.appendChild(card);
-  }
-
   function categoryCount(category) {
     const counts = state.progress.document_category_counts || {};
     const match = Object.keys(counts).find(function (key) { return normalize(key) === normalize(category); });
     return match ? Number(counts[match] || 0) : 0;
   }
 
-  async function refreshDocumentUploadState() {
-    if (state.selectedIndex !== 3) return;
+  // ---------------------------------------------------------------------------
+  // Document Upload step — built once, then updated in place
+  // ---------------------------------------------------------------------------
+
+  function docStepAlert(scope, message, kind) {
+    const id = scope === "review" ? "doc-step-review-alert" : "doc-step-alert";
+    const node = document.getElementById(id);
+    if (!node) return;
+    node.className = "alert alert-" + (kind || "danger") + (scope === "review" ? " mb-3" : " mb-3");
+    node.textContent = message;
+    node.classList.remove("d-none");
+  }
+
+  function hideDocStepAlert(scope) {
+    const id = scope === "review" ? "doc-step-review-alert" : "doc-step-alert";
+    const node = document.getElementById(id);
+    if (node) node.classList.add("d-none");
+  }
+
+  async function optionalRequest(path) {
+    try { return await request(path); }
+    catch (error) { if (error && error.status === 404) return null; throw error; }
+  }
+
+  async function loadDocumentTypes() {
+    if (state.documentTypes.length) return;
+    try {
+      state.documentTypes = await request("/api/v1/verification-document-types/active");
+      if (!Array.isArray(state.documentTypes)) state.documentTypes = [];
+    } catch (_error) {
+      state.documentTypes = [];
+    }
+  }
+
+  async function loadDocumentStates(doc) {
+    const [ocr, extraction, review] = await Promise.all([
+      optionalRequest(documentPath(doc.id, "/ocr")).catch(function () { return null; }),
+      optionalRequest(documentPath(doc.id, "/extraction")).catch(function () { return null; }),
+      optionalRequest(documentPath(doc.id, "/review")).catch(function () { return null; }),
+    ]);
+    doc.ocr_state = ocr;
+    doc.extraction_state = extraction;
+    doc.review_bundle = review;
+  }
+
+  async function loadCustomerDocuments() {
+    state.documents = [];
+    if (!Array.isArray(state.verificationCases) || !state.verificationCases.length) {
+      try { await loadVerificationCases(); } catch (_error) { return; }
+    }
+    const all = [];
+    for (const verificationCase of state.verificationCases || []) {
+      const caseType = normalize(verificationCase.verification_type);
+      if (caseType !== "IDENTITY" && caseType !== "ADDRESS") continue;
+      try {
+        const response = await request(caseDocumentsPath(verificationCase.id));
+        const docs = Array.isArray(response) ? response : (response && response.documents) || [];
+        docs.forEach(function (doc) {
+          all.push(Object.assign({}, doc, {
+            verification_type: verificationCase.verification_type,
+            verification_case_id: verificationCase.id,
+          }));
+        });
+      } catch (_error) {
+        // Skip cases whose documents could not be loaded.
+      }
+    }
+    state.documents = all.sort(function (a, b) {
+      return String(b.created_at || "").localeCompare(String(a.created_at || ""));
+    });
+    await Promise.all(state.documents.map(loadDocumentStates));
+  }
+
+  function documentReviewStatus(doc) {
+    const extraction = doc.review_bundle && doc.review_bundle.extraction;
+    if (extraction) return normalize(extraction.review_status);
+    if (doc.extraction_state) return normalize(doc.extraction_state.extraction_status || doc.extraction_state.status);
+    return "NOT_STARTED";
+  }
+
+  function revokePreview() {
+    if (state.previewUrl) {
+      try { URL.revokeObjectURL(state.previewUrl); } catch (_error) { /* ignore */ }
+    }
+    state.previewUrl = null;
+  }
+
+  function computeDocumentStepReady() {
+    return categoryCount("IDENTITY") > 0 && categoryCount("ADDRESS") > 0;
+  }
+
+  function updateDocumentCounts() {
+    if (!state.docUI) return;
+    const identity = categoryCount("IDENTITY");
+    const address = categoryCount("ADDRESS");
+    const total = state.progress.document_count || 0;
+    state.docUI.counts.replaceChildren();
+    [[identity, "Identity documents"], [address, "Address documents"], [total, "Total documents"]].forEach(function (item) {
+      const card = make("div", "step-count-item");
+      card.append(make("strong", "", String(item[0])), make("small", "", item[1]));
+      state.docUI.counts.appendChild(card);
+    });
+  }
+
+  function updateDocumentWarning() {
+    if (!state.docUI) return;
+    const ready = computeDocumentStepReady();
+    if (ready) {
+      state.docUI.warning.classList.add("d-none");
+      state.docUI.warning.textContent = "";
+    } else {
+      state.docUI.warning.textContent = "Upload at least one identity document and one proof-of-address document before advancing.";
+      state.docUI.warning.classList.remove("d-none");
+    }
+  }
+
+  function updateDocumentList() {
+    if (!state.docUI) return;
+    const list = state.docUI.list;
+    list.replaceChildren();
+    if (!state.documents.length) {
+      list.appendChild(make("div", "text-secondary small mb-3", "No documents have been uploaded for this customer yet."));
+      return;
+    }
+    state.documents.forEach(function (doc) {
+      const row = make("div", "step-case-row");
+      const copy = make("div", "step-address-copy");
+      copy.appendChild(make("strong", "", doc.file_name || "Uploaded document"));
+      copy.appendChild(make("small", "",
+        label(doc.verification_type) + " · " + (doc.file_type || "File") + " · " + label(doc.status)));
+      const ocrStatus = normalize(doc.ocr_state && doc.ocr_state.status);
+      const extractionStatus = normalize(doc.extraction_state && (doc.extraction_state.extraction_status || doc.extraction_state.status));
+      const reviewStatus = documentReviewStatus(doc);
+      copy.appendChild(make("small", "",
+        "OCR: " + label(ocrStatus || "NOT STARTED") + " · Extraction: " + label(extractionStatus || "NOT STARTED") + " · Review: " + label(reviewStatus)));
+      if (doc.review_bundle && doc.review_bundle.extraction && doc.review_bundle.extraction.rejection_reason) {
+        copy.appendChild(make("small", "text-danger", "Rejected: " + doc.review_bundle.extraction.rejection_reason));
+      }
+      const actions = make("div", "d-grid gap-2");
+      if (ocrStatus !== "COMPLETED" || extractionStatus !== "COMPLETED") {
+        const process = make("button", "btn btn-sm btn-outline-primary",
+          state.processing.has(doc.id) ? "Processing…" : "Run OCR and extraction");
+        process.type = "button";
+        process.disabled = state.processing.has(doc.id);
+        process.addEventListener("click", function () { processDocument(doc.id); });
+        actions.appendChild(process);
+      }
+      if (extractionStatus === "COMPLETED") {
+        const review = make("button", "btn btn-sm btn-outline-secondary",
+          reviewStatus === "APPROVED" ? "View approved extraction" : "Review extracted fields");
+        review.type = "button";
+        review.addEventListener("click", function () { openReview(doc.id); });
+        actions.appendChild(review);
+      }
+      if (normalize(doc.status) !== "SUPERSEDED") {
+        const supersede = make("button", "btn btn-sm btn-outline-danger", "Supersede");
+        supersede.type = "button";
+        supersede.addEventListener("click", function () { supersedeDocument(doc, supersede); });
+        actions.appendChild(supersede);
+      }
+      row.append(copy, actions);
+      list.appendChild(row);
+    });
+  }
+
+  function buildDocumentUploadForm() {
+    const form = make("form", "step-action-card");
+    form.noValidate = true;
+    form.appendChild(make("h3", "", "Upload a document"));
+    form.appendChild(make("p", "text-secondary small",
+      "Upload an identity or address document. OCR and extraction run automatically after upload; review the extracted fields against the original before approving."));
+
+    const typeWrap = make("div", "mb-3");
+    const typeLabel = make("label", "form-label", "Document type");
+    const typeSelect = make("select", "form-select");
+    typeSelect.id = "doc-step-type";
+    typeSelect.required = true;
+    typeSelect.replaceChildren(new Option("Select a document type", ""));
+    ["IDENTITY", "ADDRESS"].forEach(function (category) {
+      const items = state.documentTypes.filter(function (t) {
+        return normalize(t.category) === category;
+      });
+      if (!items.length) return;
+      const group = document.createElement("optgroup");
+      group.label = label(category);
+      items.forEach(function (t) { group.appendChild(new Option(t.name, t.id)); });
+      typeSelect.appendChild(group);
+    });
+    if (!state.documentTypes.length) {
+      typeSelect.replaceChildren(new Option("No active document types configured", ""));
+    }
+    typeLabel.htmlFor = typeSelect.id;
+    typeWrap.append(typeLabel, typeSelect);
+    form.appendChild(typeWrap);
+
+    const fileWrap = make("div", "mb-3");
+    const fileLabel = make("label", "form-label", "Document file");
+    const fileInput = make("input", "form-control");
+    fileInput.type = "file";
+    fileInput.id = "doc-step-file";
+    fileInput.required = true;
+    fileLabel.htmlFor = fileInput.id;
+    fileWrap.append(fileLabel, fileInput);
+    form.appendChild(fileWrap);
+
+    const uploadBtn = make("button", "btn btn-outline-primary", "Upload and process");
+    uploadBtn.type = "submit";
+    uploadBtn.id = "doc-step-upload";
+    uploadBtn.disabled = !state.documentTypes.length;
+    form.appendChild(uploadBtn);
+
+    form.addEventListener("submit", uploadDocument);
+    return form;
+  }
+
+  function reviewPayload() {
+    const payload = { additional_fields: {} };
+    document.querySelectorAll("#doc-step-canonical-fields [data-review-field]").forEach(function (input) {
+      const value = String(input.value || "").trim();
+      payload[input.dataset.reviewField] = value || null;
+    });
+    document.querySelectorAll("#doc-step-additional-fields [data-review-field]").forEach(function (input) {
+      payload.additional_fields[input.dataset.reviewField] = String(input.value || "").trim();
+    });
+    return payload;
+  }
+
+  function isReviewPending() {
+    return Boolean(
+      state.reviewBundle &&
+      state.reviewBundle.extraction &&
+      normalize(state.reviewBundle.extraction.review_status) === "PENDING_REVIEW"
+    );
+  }
+
+  function populateReviewFields() {
+    if (!state.reviewBundle) return;
+    const extraction = state.reviewBundle.extraction || {};
+    const canonical = document.getElementById("doc-step-canonical-fields");
+    const additional = document.getElementById("doc-step-additional-fields");
+    const warnings = document.getElementById("doc-step-review-warnings");
+    if (!canonical || !additional || !warnings) return;
+
+    const addField = function (container, key, value, isAdditional) {
+      const wrap = make("div", "col-12 col-md-6");
+      const labelNode = make("label", "form-label small", label(key));
+      const input = make("input", "form-control form-control-sm");
+      input.type = /date/.test(key) && /^\d{4}-\d{2}-\d{2}/.test(String(value || "")) ? "date" : "text";
+      input.value = value == null ? "" : String(value).slice(0, input.type === "date" ? 10 : undefined);
+      input.dataset.reviewField = key;
+      if (isAdditional) input.dataset.additionalField = "true";
+      labelNode.htmlFor = "doc-review-" + key.replace(/[^a-z0-9_-]/gi, "-");
+      input.id = labelNode.htmlFor;
+      wrap.append(labelNode, input);
+      container.appendChild(wrap);
+    };
+
+    canonical.replaceChildren();
+    additional.replaceChildren();
+
+    ["first_name", "middle_name", "last_name", "date_of_birth", "nationality",
+     "document_number", "expiry_date", "address"].forEach(function (key) {
+      addField(canonical, key, extraction[key], false);
+    });
+
+    const fields = extraction.additional_fields || {};
+    Object.keys(fields)
+      .filter(function (key) { return !["is_synthetic_sample", "uploaded_document_type"].includes(key); })
+      .sort()
+      .forEach(function (key) {
+        addField(additional, key, fields[key], true);
+      });
+
+    warnings.replaceChildren();
+    if (fields.is_synthetic_sample === true) {
+      warnings.appendChild(make("div", "small text-warning",
+        "Synthetic test sample detected. It is not valid real customer identity evidence."));
+    }
+    (extraction.validation_warnings || []).forEach(function (w) {
+      warnings.appendChild(make("div", "small text-warning", w));
+    });
+  }
+
+  function applyReviewState() {
+    if (!state.reviewBundle) return;
+    const extraction = state.reviewBundle.extraction || {};
+    const pending = normalize(extraction.review_status) === "PENDING_REVIEW";
+    document.querySelectorAll("#doc-step-review-form input, #doc-step-review-form button").forEach(function (node) {
+      node.disabled = !pending;
+    });
+    const alert = document.getElementById("doc-step-review-alert");
+    if (alert && !pending) {
+      alert.className = "alert alert-info mb-3";
+      alert.textContent = "This extraction has already been reviewed. It is read-only.";
+      alert.classList.remove("d-none");
+    }
+  }
+
+  function buildReviewPanel() {
+    if (!state.docUI) return;
+    const container = state.docUI.review;
+    container.replaceChildren();
+    state.docUI.reviewPanel = null;
+
+    if (!state.reviewBundle || !state.reviewDocumentId) {
+      state.docUI.reviewDocId = null;
+      return;
+    }
+    state.docUI.reviewDocId = state.reviewDocumentId;
+
+    const card = make("div", "step-action-card mb-3");
+    card.id = "doc-step-review-panel";
+    state.docUI.reviewPanel = card;
+
+    const header = make("div", "d-flex justify-content-between align-items-start mb-2");
+    const title = make("h3", "mb-0",
+      "Review " + ((state.reviewBundle.document && state.reviewBundle.document.file_name) || "document"));
+    const closeBtn = make("button", "btn btn-sm btn-outline-secondary", "Close review");
+    closeBtn.type = "button";
+    closeBtn.addEventListener("click", closeReview);
+    header.append(title, closeBtn);
+    card.appendChild(header);
+
+    card.appendChild(make("p", "text-secondary small mb-3",
+      ((state.reviewBundle.document && state.reviewBundle.document.file_type) || "Document") +
+      " · " + label((state.reviewBundle.extraction && state.reviewBundle.extraction.review_status) || "PENDING")));
+
+    const reviewAlert = make("div", "alert d-none mb-3");
+    reviewAlert.id = "doc-step-review-alert";
+    reviewAlert.setAttribute("role", "alert");
+    card.appendChild(reviewAlert);
+
+    const previewContainer = make("div", "mb-3");
+    previewContainer.id = "doc-step-preview";
+    if (state.previewUrl) {
+      const fileType = String((state.reviewBundle.document && state.reviewBundle.document.file_type) || "").toLowerCase();
+      if (fileType.startsWith("image/")) {
+        const image = make("img", "", "");
+        image.src = state.previewUrl;
+        image.alt = "Uploaded customer document";
+        image.style.maxWidth = "100%";
+        image.style.maxHeight = "600px";
+        previewContainer.appendChild(image);
+      } else {
+        const frame = make("iframe", "", "");
+        frame.src = state.previewUrl;
+        frame.title = "Uploaded customer PDF";
+        frame.style.width = "100%";
+        frame.style.height = "600px";
+        frame.style.border = "1px solid #dee2e6";
+        previewContainer.appendChild(frame);
+      }
+    }
+    card.appendChild(previewContainer);
+
+    const ocrDetails = document.createElement("details");
+    ocrDetails.className = "mb-3";
+    const ocrSummary = document.createElement("summary");
+    ocrSummary.textContent = "OCR text";
+    ocrDetails.appendChild(ocrSummary);
+    const ocrText = make("pre", "small");
+    ocrText.style.whiteSpace = "pre-wrap";
+    ocrText.textContent = (state.reviewBundle.ocr_result && state.reviewBundle.ocr_result.extracted_text) || "No OCR text was returned.";
+    ocrDetails.appendChild(ocrText);
+    card.appendChild(ocrDetails);
+
+    const form = make("form", "");
+    form.id = "doc-step-review-form";
+    form.noValidate = true;
+    form.addEventListener("submit", saveCorrections);
+
+    form.appendChild(make("h4", "fs-6 mt-3 mb-2", "Extracted fields"));
+    const canonicalGrid = make("div", "row g-2");
+    canonicalGrid.id = "doc-step-canonical-fields";
+    form.appendChild(canonicalGrid);
+
+    form.appendChild(make("h4", "fs-6 mt-3 mb-2", "Additional fields"));
+    const additionalGrid = make("div", "row g-2");
+    additionalGrid.id = "doc-step-additional-fields";
+    form.appendChild(additionalGrid);
+
+    const warnings = make("div", "mt-2");
+    warnings.id = "doc-step-review-warnings";
+    form.appendChild(warnings);
+
+    const btnRow = make("div", "d-flex flex-wrap gap-2 mt-3");
+    const saveBtn = make("button", "btn btn-outline-primary", "Save corrections");
+    saveBtn.type = "submit";
+    saveBtn.id = "doc-step-save-review";
+    const approveBtn = make("button", "btn btn-success", "Approve");
+    approveBtn.type = "button";
+    approveBtn.id = "doc-step-approve-review";
+    approveBtn.addEventListener("click", approveReview);
+    const rejectBtn = make("button", "btn btn-outline-danger", "Reject");
+    rejectBtn.type = "button";
+    rejectBtn.id = "doc-step-reject-review";
+    rejectBtn.addEventListener("click", rejectReview);
+    btnRow.append(saveBtn, approveBtn, rejectBtn);
+    form.appendChild(btnRow);
+
+    card.appendChild(form);
+    container.appendChild(card);
+
+    populateReviewFields();
+    applyReviewState();
+  }
+
+  async function refreshDocumentsAndCounts() {
+    if (state.selectedIndex !== 3 || !state.docUI) return;
     try {
       state.progress = await request(customerPath("/onboarding/progress"));
     } catch (_error) {
-      return;
+      // Keep the previous snapshot if the refresh fails.
     }
-    const nextReady = categoryCount("IDENTITY") > 0 && categoryCount("ADDRESS") > 0;
-    if (nextReady === state.stepDataReady) {
-      updateAdvanceState();
-      return;
-    }
-    const wasAcknowledged = state.acknowledgement === true;
-    state.stepDataReady = nextReady;
-    await renderSelectedStep();
-    if (wasAcknowledged) {
-      const checkbox = document.querySelector(
-        "#step-content .step-checklist input[type='checkbox']"
-      );
-      if (checkbox) {
-        checkbox.checked = true;
-        state.acknowledgement = true;
-        updateAdvanceState();
+    await loadCustomerDocuments();
+    updateDocumentCounts();
+    updateDocumentList();
+    updateDocumentWarning();
+    state.stepDataReady = computeDocumentStepReady();
+    updateAdvanceState();
+  }
+
+  async function openReview(documentId) {
+    revokePreview();
+    state.reviewDocumentId = documentId;
+    state.reviewBundle = null;
+    try {
+      state.reviewBundle = await request(documentPath(documentId, "/review"));
+      const preview = await api.requestBlob(documentPath(documentId, "/preview"));
+      state.previewUrl = URL.createObjectURL(preview.blob);
+      buildReviewPanel();
+      if (state.docUI && state.docUI.reviewPanel) {
+        state.docUI.reviewPanel.scrollIntoView({ behavior: "smooth", block: "start" });
       }
+    } catch (error) {
+      state.reviewBundle = null;
+      state.reviewDocumentId = null;
+      buildReviewPanel();
+      docStepAlert("page", error.message || "Could not load the extraction review.", "danger");
+    }
+  }
+
+  async function closeReview() {
+    revokePreview();
+    state.reviewBundle = null;
+    state.reviewDocumentId = null;
+    buildReviewPanel();
+  }
+
+  async function saveCorrections(event) {
+    event.preventDefault();
+    if (!state.reviewBundle) return;
+    const saveBtn = document.getElementById("doc-step-save-review");
+    if (saveBtn) saveBtn.disabled = true;
+    try {
+      state.reviewBundle.extraction = await request(
+        documentPath(state.reviewDocumentId, "/review"),
+        { method: "PATCH", body: reviewPayload() }
+      );
+      docStepAlert("review", "Corrections saved. Explicit approval is still required.", "success");
+    } catch (error) {
+      docStepAlert("review", error.message || "Could not save extraction corrections.", "danger");
+    } finally {
+      const b = document.getElementById("doc-step-save-review");
+      if (b) b.disabled = !isReviewPending();
+    }
+  }
+
+  async function approveReview() {
+    if (!state.reviewBundle) return;
+    if (!window.confirm("Approve these extracted fields after comparing them with the original document?")) return;
+    try {
+      state.reviewBundle.extraction = await request(
+        documentPath(state.reviewDocumentId, "/review/approve"),
+        { method: "POST" }
+      );
+      applyReviewState();
+      docStepAlert("review", "Extraction approved and supported identity fields applied to the customer profile.", "success");
+      await refreshDocumentsAndCounts();
+    } catch (error) {
+      docStepAlert("review", error.message || "Could not approve this extraction.", "danger");
+    }
+  }
+
+  async function rejectReview() {
+    if (!state.reviewBundle) return;
+    const reason = window.prompt("Enter the reason for rejecting this extraction:");
+    if (!reason || !reason.trim()) return;
+    try {
+      state.reviewBundle.extraction = await request(
+        documentPath(state.reviewDocumentId, "/review/reject"),
+        { method: "POST", body: { reason: reason.trim() } }
+      );
+      applyReviewState();
+      docStepAlert("review", "Extraction rejected and the reason recorded.", "success");
+      await refreshDocumentsAndCounts();
+    } catch (error) {
+      docStepAlert("review", error.message || "Could not reject this extraction.", "danger");
+    }
+  }
+
+  async function processDocument(documentId) {
+    state.processing.add(documentId);
+    updateDocumentList();
+    docStepAlert("page", "Running OCR and structured extraction…", "info");
+    try {
+      let ocr = await optionalRequest(documentPath(documentId, "/ocr"));
+      if (normalize(ocr && ocr.status) !== "COMPLETED") {
+        ocr = await request(documentPath(documentId, "/ocr"), { method: "POST" });
+      }
+      if (normalize(ocr && ocr.status) !== "COMPLETED") {
+        throw new Error((ocr && ocr.error_message) || "OCR did not complete successfully.");
+      }
+      let extraction = await optionalRequest(documentPath(documentId, "/extraction"));
+      if (normalize(extraction && (extraction.extraction_status || extraction.status)) !== "COMPLETED") {
+        extraction = await request(documentPath(documentId, "/extraction"), { method: "POST" });
+      }
+      if (normalize(extraction && (extraction.extraction_status || extraction.status)) !== "COMPLETED") {
+        throw new Error((extraction && extraction.error_message) || "Structured extraction did not complete successfully.");
+      }
+      state.processing.delete(documentId);
+      await refreshDocumentsAndCounts();
+      await openReview(documentId);
+    } catch (error) {
+      state.processing.delete(documentId);
+      docStepAlert("page", error.message || "Document processing failed.", "danger");
+      updateDocumentList();
+    }
+  }
+
+  async function uploadDocument(event) {
+    event.preventDefault();
+    hideDocStepAlert("page");
+    const typeSelect = document.getElementById("doc-step-type");
+    const fileInput = document.getElementById("doc-step-file");
+    const typeId = typeSelect ? typeSelect.value : "";
+    const file = fileInput && fileInput.files && fileInput.files[0];
+    const type = state.documentTypes.find(function (t) { return t.id === typeId; });
+    if (!type) { docStepAlert("page", "Select an active document type.", "warning"); return; }
+    if (!file) { docStepAlert("page", "Choose a document file.", "warning"); return; }
+    const category = normalize(type.category);
+    if (category !== "IDENTITY" && category !== "ADDRESS") {
+      docStepAlert("page", "Only identity and address documents are supported in this standard onboarding flow.", "warning");
+      return;
+    }
+
+    const btn = document.getElementById("doc-step-upload");
+    if (btn) { btn.disabled = true; btn.textContent = "Uploading…"; }
+
+    try {
+      let verificationCase = state.verificationCases.find(function (c) {
+        return normalize(c.verification_type) === category &&
+               ["NOT_STARTED", "PENDING", "UNDER_REVIEW"].includes(normalize(c.status));
+      });
+      if (!verificationCase) {
+        verificationCase = await request(customerPath("/onboarding/verification-cases"), {
+          method: "POST",
+          body: { verification_type: category },
+        });
+        state.verificationCases.push(verificationCase);
+      }
+
+      const body = new FormData();
+      body.append("document_type_id", type.id);
+      body.append("file", file, file.name);
+      const uploaded = await request(caseDocumentsPath(verificationCase.id), { method: "POST", body });
+      if (!uploaded || !uploaded.id) throw new Error("The upload response did not include a document ID.");
+
+      if (fileInput) fileInput.value = "";
+      if (typeSelect) typeSelect.value = "";
+
+      await processDocument(uploaded.id);
+    } catch (error) {
+      docStepAlert("page", error.message || "Document upload failed.", "danger");
+      await refreshDocumentsAndCounts();
+    } finally {
+      const b = document.getElementById("doc-step-upload");
+      if (b) { b.disabled = false; b.textContent = "Upload and process"; }
+    }
+  }
+
+  async function supersedeDocument(doc, button) {
+    const fileName = doc.file_name || "this document";
+    if (!window.confirm('Supersede "' + fileName + '"? The document stays in the audit history but no longer counts as onboarding evidence.')) return;
+    if (button) { button.disabled = true; button.textContent = "Superseding…"; }
+    try {
+      await request(
+        customerPath(
+          "/verification-cases/" +
+            encodeURIComponent(doc.verification_case_id) +
+            "/documents/" +
+            encodeURIComponent(doc.id) +
+            "/supersede"
+        ),
+        { method: "POST" }
+      );
+      if (state.reviewDocumentId === doc.id) {
+        revokePreview();
+        state.reviewBundle = null;
+        state.reviewDocumentId = null;
+        buildReviewPanel();
+      }
+      docStepAlert("page", "Document superseded. It no longer counts as onboarding evidence.", "success");
+      await refreshDocumentsAndCounts();
+    } catch (error) {
+      if (button) { button.disabled = false; button.textContent = "Supersede"; }
+      docStepAlert("page", error.message || "Could not supersede the document.", "danger");
     }
   }
 
@@ -499,32 +1079,61 @@
     } catch (_error) {
       // Keep the previous snapshot if the refresh fails.
     }
-    const identity = categoryCount("IDENTITY");
-    const address = categoryCount("ADDRESS");
-    const grid = make("div", "step-count-grid");
-    [[identity, "Identity documents"], [address, "Address documents"],
-     [state.progress.document_count || 0, "Total documents"]].forEach(function (item) {
-      const card = make("div", "step-count-item");
-      card.append(make("strong", "", String(item[0])), make("small", "", item[1]));
-      grid.appendChild(card);
-    });
-    container.appendChild(grid);
+    await loadDocumentTypes();
+    await loadCustomerDocuments();
 
-    appendLinkCard(
-      container,
-      "Collect and review documents",
-      "Open the staff-assisted document workspace to upload scans or PDFs, run OCR and extraction, correct extracted fields, and approve the extraction after comparing it with the source document.",
-      "/customers/" + encodeURIComponent(state.customerId) + "/onboarding/documents",
-      "Open document collection"
-    );
+    const alert = make("div", "alert d-none mb-3");
+    alert.id = "doc-step-alert";
+    alert.setAttribute("role", "alert");
+    container.appendChild(alert);
+
+    const counts = make("div", "step-count-grid");
+    container.appendChild(counts);
+
+    const uploadCard = buildDocumentUploadForm();
+    container.appendChild(uploadCard);
+
+    const list = make("div", "step-case-list mb-3");
+    container.appendChild(list);
+
+    const review = make("div", "");
+    container.appendChild(review);
+
     createAcknowledgement(
       container,
       "I confirmed that the required identity and address documents have been uploaded and reviewed."
     );
-    state.stepDataReady = identity > 0 && address > 0;
-    if (!state.stepDataReady) {
-      container.appendChild(make("div", "alert alert-warning mb-0",
-        "Upload at least one identity document and one proof-of-address document before advancing."));
+
+    const warning = make("div", "alert alert-warning mb-0 d-none");
+    container.appendChild(warning);
+
+    state.docUI = {
+      alert: alert,
+      counts: counts,
+      uploadCard: uploadCard,
+      list: list,
+      review: review,
+      warning: warning,
+      reviewPanel: null,
+      reviewDocId: null,
+    };
+
+    updateDocumentCounts();
+    updateDocumentList();
+
+    if (state.reviewBundle && state.reviewDocumentId) {
+      buildReviewPanel();
+    }
+
+    state.stepDataReady = computeDocumentStepReady();
+    updateDocumentWarning();
+
+    if (!state.documentTypes.length) {
+      docStepAlert(
+        "page",
+        "Your tenant has no active verification document types. An Administrator must configure document types before documents can be uploaded.",
+        "warning"
+      );
     }
   }
 
@@ -533,9 +1142,6 @@
     if (!Array.isArray(state.verificationCases)) state.verificationCases = [];
   }
 
-  // A rejected/expired case remains in the audit history. Evaluate the newest
-  // case for each verification type so a properly opened replacement case can
-  // satisfy the identity-verification stage without deleting history.
   function latestVerificationCases() {
     const latestByType = new Map();
     (state.verificationCases || [])
@@ -573,10 +1179,6 @@
     }
     container.appendChild(list);
 
-    // Inline risk assessment and verification approval.
-    // The risk score is customer-level, so one assessment covers both the
-    // identity and the address verification cases. Both are approved together
-    // from the panel.
     const riskApprovalContainer = document.createElement("div");
     riskApprovalContainer.id = "onboarding-verification-risk-approval";
     riskApprovalContainer.className = "mb-3";
@@ -702,6 +1304,7 @@
     byId("step-notes").value = "";
     hideAccessMessage();
     setStepHeader();
+    state.docUI = null;
     const container = byId("step-content");
     container.replaceChildren();
     const index = state.selectedIndex;
@@ -722,7 +1325,12 @@
         state.stepDataReady = false;
       }
     } else if (index === 3) {
-      await renderDocumentUpload(container);
+      try {
+        await renderDocumentUpload(container);
+      } catch (error) {
+        container.appendChild(make("div", "alert alert-danger", error.message || "Could not load the document upload step."));
+        state.stepDataReady = false;
+      }
     } else if (index === 4) {
       try {
         await loadVerificationCases();
@@ -784,10 +1392,10 @@
       auth.getCurrentUser(),
     ]);
     state.progress = progress;
-    state.singleEmployeeMode = progress.single_employee_mode_enabled === true;
     state.customer = progress.customer;
     state.execution = progress.execution;
     state.user = user;
+    state.singleEmployeeMode = progress.single_employee_mode_enabled === true;
     state.stepExecutions = progress.execution && Array.isArray(progress.execution.step_executions)
       ? progress.execution.step_executions.slice().sort(function (a, b) { return a.order_number - b.order_number; })
       : [];
@@ -857,21 +1465,26 @@
     }
   }
 
+  async function refreshDocumentUploadState() {
+    if (state.selectedIndex !== 3 || !state.docUI) return;
+    if (state.reviewBundle) return;
+    const ae = document.activeElement;
+    if (ae && (ae.tagName === "INPUT" || ae.tagName === "SELECT" || ae.tagName === "TEXTAREA")) return;
+    await refreshDocumentsAndCounts();
+  }
+
   async function boot(redirectIfBase) {
     try {
       await loadState();
       if (!state.execution) {
         const role = normalize(state.user && state.user.role);
-        const canStart =
-          role === "ADMINISTRATOR" || role === "CUSTOMERONBOARDINGOFFICER";
+        const canStart = role === "ADMINISTRATOR" || role === "CUSTOMERONBOARDINGOFFICER";
         if (!canStart) {
           byId("workflow-start-card").classList.remove("d-none");
           byId("workflow-main").classList.add("d-none");
           byId("workflow-completed-card").classList.add("d-none");
           return;
         }
-        // Auto-start so the staff-assisted create flow goes straight to
-        // Step 1 (Create Account) instead of an extra confirmation screen.
         try {
           await request(customerPath("/onboarding"), {
             method: "POST",
@@ -881,16 +1494,12 @@
         } catch (error) {
           const message = String((error && error.message) || "");
           if (!/already in progress/i.test(message)) {
-            showAlert(
-              message || "Could not start the onboarding workflow.",
-              "danger"
-            );
+            showAlert(message || "Could not start the onboarding workflow.", "danger");
             byId("workflow-start-card").classList.remove("d-none");
             byId("workflow-main").classList.add("d-none");
             byId("workflow-completed-card").classList.add("d-none");
             return;
           }
-          // A concurrent submit already created the execution; reload and go on.
           await loadState();
         }
       }
