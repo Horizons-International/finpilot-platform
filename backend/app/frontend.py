@@ -175,9 +175,6 @@ def install_frontend(app: FastAPI) -> None:
     reset_password_file = FRONTEND_DIR / "reset-password.html"
     forgot_password_file = FRONTEND_DIR / "forgot-password.html"
     customer_onboarding_step_file = FRONTEND_DIR / "customer-onboarding-step.html"
-    customer_onboarding_documents_file = (
-        FRONTEND_DIR / "customer-onboarding-documents.html"
-    )
 
     required_files = {
         "index.html": index_file,
@@ -185,7 +182,6 @@ def install_frontend(app: FastAPI) -> None:
         "account.html": account_file,
         "verification.html": verification_file,
         "customer-onboarding-step.html": customer_onboarding_step_file,
-        "customer-onboarding-documents.html": customer_onboarding_documents_file,
     }
     missing_files = [
         name for name, path in required_files.items() if not path.is_file()
@@ -247,17 +243,6 @@ def install_frontend(app: FastAPI) -> None:
         del customer_id
         return _html_response(
             customer_onboarding_step_file, include_workspace_navigation=True
-        )
-
-    @app.get(
-        "/customers/{customer_id}/onboarding/documents",
-        response_class=HTMLResponse,
-        include_in_schema=False,
-    )
-    def frontend_customer_onboarding_documents(customer_id: str) -> HTMLResponse:
-        del customer_id
-        return _html_response(
-            customer_onboarding_documents_file, include_workspace_navigation=True
         )
 
     @app.get(

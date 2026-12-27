@@ -107,12 +107,6 @@ def run_report_export_worker_once() -> int:
         return 0
     finally:
         if lock_acquired:
-            # Session-level advisory locks are tied to the database session
-            # (connection), not the transaction. db.close() returns the
-            # connection to the pool, so without an explicit unlock the lock
-            # would stay held by that pooled connection and any other worker
-            # (or test) using a different connection would see the lock as
-            # taken and return 0 without processing anything.
             try:
                 db.rollback()
                 db.execute(
