@@ -133,7 +133,7 @@
         html += `
           <div class="alert alert-success">
             <strong>Verification is already approved.</strong>
-            Tick the acknowledgement checkbox and click the Advance button to continue.
+            Click the Advance button to continue.
           </div>
         `;
       } else {
@@ -189,7 +189,7 @@
         html += `
           <div class="alert alert-success mb-2">
             <strong>Verification approved.</strong>
-            Tick the acknowledgement checkbox and click the Advance button to continue.
+            Click the Advance button to continue.
           </div>
           <button class="btn btn-outline-primary" type="button"
                   data-action="recalculate" ${state.busy ? "disabled" : ""}>
@@ -368,7 +368,7 @@
     const allDone = allCasesApproved();
     toast(
       allDone
-        ? "Identity and address verification approved. Tick the acknowledgement and click Advance."
+        ? "Identity and address verification approved. Click Advance to continue."
         : `${approvedCount} of ${state.caseIds.length} verification cases approved.`,
       allDone ? "success" : "warning"
     );
