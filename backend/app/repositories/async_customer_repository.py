@@ -30,12 +30,15 @@ class AsyncCustomerRepository(AsyncTenantScopedRepository[Customer]):
         phone_number: str | None = None,
         email: str | None = None,
         status: CustomerStatus | None = None,
+        include_archived: bool = False,
         page: int = 1,
         page_size: int = 20,
         sort_by: str = "created_at",
         sort_order: str = "desc",
     ) -> tuple[list[Customer], int]:
         statement = self.query()
+        if not include_archived:
+            statement = statement.where(Customer.status != CustomerStatus.ARCHIVED)
         if customer_id is not None:
             statement = statement.where(Customer.id == customer_id)
         if name:
@@ -55,10 +58,8 @@ class AsyncCustomerRepository(AsyncTenantScopedRepository[Customer]):
             statement = statement.where(Customer.email.ilike(f"%{email}%"))
         if status is not None:
             statement = statement.where(Customer.status == status)
-
         total_statement = select(func.count()).select_from(statement.subquery())
         total = int(await self.db.scalar(total_statement) or 0)
-
         sortable_fields = {
             "created_at": Customer.created_at,
             "updated_at": Customer.updated_at,

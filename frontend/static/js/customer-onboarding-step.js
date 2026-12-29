@@ -36,6 +36,8 @@
     previewUrl: null,
     reviewDocumentId: null,
     docUI: null,
+    refreshInFlight: false,
+    lastRefreshAt: 0,
   };
 
   const byId = function (id) { return document.getElementById(id); };
@@ -1467,10 +1469,29 @@
 
   async function refreshDocumentUploadState() {
     if (state.selectedIndex !== 3 || !state.docUI) return;
+
+    // 1. Throttle: at most one auto-refresh every 3 seconds.
+    const now = Date.now();
+    if (now - state.lastRefreshAt < 3000) return;
+    state.lastRefreshAt = now;
+
+    // 2. Do not re-enter while a refresh, upload, or OCR is in flight.
+    if (state.refreshInFlight || state.processing.size > 0) return;
+
+    // 3. Skip while the review panel is open — rebuilding the iframe triggers
+    //    focus again and would loop.
     if (state.reviewBundle) return;
+
+    // 4. Skip while the user is typing in a form field.
     const ae = document.activeElement;
     if (ae && (ae.tagName === "INPUT" || ae.tagName === "SELECT" || ae.tagName === "TEXTAREA")) return;
-    await refreshDocumentsAndCounts();
+
+    state.refreshInFlight = true;
+    try {
+      await refreshDocumentsAndCounts();
+    } finally {
+      state.refreshInFlight = false;
+    }
   }
 
   async function boot(redirectIfBase) {
@@ -1567,7 +1588,6 @@
       }
     });
 
-    window.addEventListener("focus", refreshDocumentUploadState);
     document.addEventListener("visibilitychange", function () {
       if (document.visibilityState === "visible") refreshDocumentUploadState();
     });
