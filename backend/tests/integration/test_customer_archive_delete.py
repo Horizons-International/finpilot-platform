@@ -268,27 +268,37 @@ def test_archive_is_idempotent(
     assert second.json()["data"]["status"].lower() == "archived"
 
 
-def test_cannot_archive_with_in_progress_workflow(
+def test_archive_cancels_in_progress_workflow(
     client, create_test_user, db_session, cleanup_archive_delete
 ):
     admin = create_test_user(
-        email=f"archive-workflow-{uuid4()}@example.com",
+        email=f"archive-cancels-wf-{uuid4()}@example.com",
         role=UserRole.ADMINISTRATOR,
     )
     authenticate_client(client, admin)
     customer = _make_customer(db_session, admin.tenant_id)
-    _make_execution(
+    execution = _make_execution(
         db_session,
         admin.tenant_id,
         customer,
         admin,
         status=WorkflowExecutionStatus.IN_PROGRESS,
     )
+    execution_id = execution.id
     db_session.commit()
 
     response = client.post(f"/api/v1/customers/{customer.id}/archive")
-    assert response.status_code == 400, response.text
-    assert "in-progress onboarding workflow" in response.json()["message"]
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["status"].lower() == "archived"
+
+    db_session.expire_all()
+    refreshed = (
+        db_session.query(WorkflowExecution)
+        .filter(WorkflowExecution.id == execution_id)
+        .first()
+    )
+    assert refreshed is not None
+    assert refreshed.status == WorkflowExecutionStatus.CANCELLED
 
 
 def test_can_archive_with_completed_workflow(
@@ -465,11 +475,11 @@ def test_cannot_delete_non_new_customer(
     assert "archive" in response.json()["message"].lower()
 
 
-def test_cannot_delete_with_workflow_execution(
+def test_cannot_delete_with_completed_workflow_execution(
     client, create_test_user, db_session, cleanup_archive_delete
 ):
     admin = create_test_user(
-        email=f"delete-wf-{uuid4()}@example.com",
+        email=f"delete-completed-wf-{uuid4()}@example.com",
         role=UserRole.ADMINISTRATOR,
     )
     authenticate_client(client, admin)
@@ -485,7 +495,7 @@ def test_cannot_delete_with_workflow_execution(
 
     response = client.delete(f"/api/v1/customers/{customer.id}")
     assert response.status_code == 400, response.text
-    assert "workflow executions" in response.json()["message"]
+    assert "completed onboarding workflow executions" in response.json()["message"]
 
 
 def test_cannot_delete_with_verification_case(
@@ -666,3 +676,61 @@ def test_include_archived_flag_returns_archived_customers(
     ids = {row["id"] for row in response.json()["data"]["customers"]}
     assert str(active.id) in ids
     assert str(archived.id) in ids
+
+
+def test_delete_cancels_in_progress_workflow_and_deletes_customer(
+    client, create_test_user, db_session, cleanup_archive_delete
+):
+    admin = create_test_user(
+        email=f"delete-cancels-wf-{uuid4()}@example.com",
+        role=UserRole.ADMINISTRATOR,
+    )
+    authenticate_client(client, admin)
+    customer = _make_customer(db_session, admin.tenant_id)
+    execution = _make_execution(
+        db_session,
+        admin.tenant_id,
+        customer,
+        admin,
+        status=WorkflowExecutionStatus.IN_PROGRESS,
+    )
+    execution_id = execution.id
+    customer_id = customer.id
+    db_session.commit()
+
+    response = client.delete(f"/api/v1/customers/{customer_id}")
+    assert response.status_code == 200, response.text
+
+    db_session.expire_all()
+    assert db_session.query(Customer).filter(Customer.id == customer_id).first() is None
+    assert (
+        db_session.query(WorkflowExecution)
+        .filter(WorkflowExecution.id == execution_id)
+        .first()
+        is None
+    )
+
+
+def test_delete_removes_previously_cancelled_workflow(
+    client, create_test_user, db_session, cleanup_archive_delete
+):
+    admin = create_test_user(
+        email=f"delete-previous-cancel-{uuid4()}@example.com",
+        role=UserRole.ADMINISTRATOR,
+    )
+    authenticate_client(client, admin)
+    customer = _make_customer(db_session, admin.tenant_id)
+    _make_execution(
+        db_session,
+        admin.tenant_id,
+        customer,
+        admin,
+        status=WorkflowExecutionStatus.CANCELLED,
+    )
+    customer_id = customer.id
+    db_session.commit()
+
+    response = client.delete(f"/api/v1/customers/{customer_id}")
+    assert response.status_code == 200, response.text
+    db_session.expire_all()
+    assert db_session.query(Customer).filter(Customer.id == customer_id).first() is None

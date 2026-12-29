@@ -15,7 +15,12 @@ from app.models.customer_risk_profile import CustomerRiskProfile
 from app.models.customer_status_history import CustomerStatusHistory
 from app.models.document import CustomerDocument
 from app.models.verification_case import IdentityVerificationCase
-from app.models.workflow import WorkflowExecution
+from app.models.workflow import (
+    Workflow,
+    WorkflowExecution,
+    WorkflowStepExecution,
+)
+from app.models.workflow_audit_log import WorkflowAuditLog
 from app.repositories.async_customer_repository import AsyncCustomerRepository
 from app.schemas.customer import (
     CustomerCreate,
@@ -30,7 +35,9 @@ from app.utils.enums import (
     AuditEventType,
     ComplianceCaseStatus,
     CustomerStatus,
+    WorkflowAuditAction,
     WorkflowExecutionStatus,
+    WorkflowStepExecutionStatus,
 )
 from app.utils.errors import bad_request, not_found
 from app.utils.pagination import validate_pagination
@@ -122,6 +129,88 @@ class AsyncCustomerService:
             event_type=event_type,
             data=data,
         )
+
+    async def _cancel_customer_workflows(
+        self,
+        customer_id: UUID,
+        cancelled_by: UUID,
+        *,
+        reason: str,
+    ) -> list[UUID]:
+        """Cancel any in-progress onboarding workflow executions for a customer.
+
+        Each active execution is transitioned to CANCELLED; its current step
+        (if any) is marked SKIPPED; WorkflowAuditLog rows record the action.
+        Returns the execution IDs that were cancelled.
+        """
+        active_executions = list(
+            (
+                await self.db.scalars(
+                    select(WorkflowExecution)
+                    .join(Workflow, Workflow.id == WorkflowExecution.workflow_id)
+                    .where(
+                        WorkflowExecution.tenant_id == self.tenant_id,
+                        WorkflowExecution.entity_type == "customer",
+                        WorkflowExecution.entity_id == customer_id,
+                        WorkflowExecution.status == WorkflowExecutionStatus.IN_PROGRESS,
+                        Workflow.name == "Customer Onboarding",
+                        Workflow.tenant_id == self.tenant_id,
+                    )
+                    .with_for_update()
+                )
+            ).all()
+        )
+        if not active_executions:
+            return []
+
+        now = datetime.now(timezone.utc)
+        cancelled_ids: list[UUID] = []
+        for execution in active_executions:
+            step = await self.db.scalar(
+                select(WorkflowStepExecution)
+                .where(
+                    WorkflowStepExecution.tenant_id == self.tenant_id,
+                    WorkflowStepExecution.workflow_execution_id == execution.id,
+                    WorkflowStepExecution.status
+                    == WorkflowStepExecutionStatus.IN_PROGRESS,
+                )
+                .with_for_update()
+            )
+            step_name = step.step_name if step is not None else None
+            if step is not None:
+                step.status = WorkflowStepExecutionStatus.SKIPPED
+                step.completed_at = now
+                step.notes = reason
+                self.db.add(
+                    WorkflowAuditLog(
+                        tenant_id=self.tenant_id,
+                        workflow_execution_id=execution.id,
+                        step_name=step.step_name,
+                        action=WorkflowAuditAction.STEP_SKIPPED.value,
+                        old_status=WorkflowStepExecutionStatus.IN_PROGRESS.value,
+                        new_status=WorkflowStepExecutionStatus.SKIPPED.value,
+                        user_id=cancelled_by,
+                        comments=reason,
+                    )
+                )
+            execution.status = WorkflowExecutionStatus.CANCELLED
+            execution.current_step_id = None
+            execution.completed_at = now
+            self.db.add(
+                WorkflowAuditLog(
+                    tenant_id=self.tenant_id,
+                    workflow_execution_id=execution.id,
+                    step_name=step_name,
+                    action=WorkflowAuditAction.WORKFLOW_CANCELLED.value,
+                    old_status=WorkflowExecutionStatus.IN_PROGRESS.value,
+                    new_status=WorkflowExecutionStatus.CANCELLED.value,
+                    user_id=cancelled_by,
+                    comments=reason,
+                )
+            )
+            cancelled_ids.append(execution.id)
+        await self.db.flush()
+        return cancelled_ids
 
     async def create_customer(
         self,
@@ -323,29 +412,19 @@ class AsyncCustomerService:
     ) -> Customer:
         """Hide a customer from the default list without deleting evidence.
 
-        Refused while the customer has an in-progress onboarding execution or
-        an open compliance case. The record and every related row are retained
-        for audit; only the status changes.
+        Any in-progress onboarding workflow is cancelled automatically. Open
+        compliance cases still block the archive. The record and every related
+        row are retained for audit; only the status changes.
         """
         customer = await self.get_customer(customer_id)
         if customer.status == CustomerStatus.ARCHIVED:
             return customer
 
-        active_execution = await self.db.scalar(
-            select(WorkflowExecution.id)
-            .where(
-                WorkflowExecution.tenant_id == self.tenant_id,
-                WorkflowExecution.entity_type == "customer",
-                WorkflowExecution.entity_id == customer_id,
-                WorkflowExecution.status == WorkflowExecutionStatus.IN_PROGRESS,
-            )
-            .limit(1)
+        await self._cancel_customer_workflows(
+            customer_id,
+            archived_by,
+            reason=reason or "Customer archived",
         )
-        if active_execution is not None:
-            raise bad_request(
-                "Cancel the in-progress onboarding workflow "
-                "before archiving this customer."
-            )
 
         open_compliance_case = await self.db.scalar(
             select(ComplianceCase.id)
@@ -415,9 +494,11 @@ class AsyncCustomerService:
     ) -> None:
         """Hard-delete a customer that has no operational records.
 
-        Only a NEW customer with no workflow execution, verification case,
-        document, compliance case, risk profile, risk history, or non-creation
-        audit rows can be deleted. Anything else must be archived instead.
+        Any in-progress onboarding workflow is cancelled automatically and any
+        cancelled/failed executions are cascade-deleted. A completed onboarding
+        workflow, verification case, document, compliance case, risk profile,
+        risk history, or non-creation audit row still blocks the delete — those
+        require Archive instead.
         """
         customer = await self.get_customer(customer_id)
         if customer.status != CustomerStatus.NEW:
@@ -425,6 +506,12 @@ class AsyncCustomerService:
                 "Only a NEW customer with no onboarding records can be deleted. "
                 "Archive this customer instead."
             )
+
+        await self._cancel_customer_workflows(
+            customer_id,
+            deleted_by,
+            reason="Customer deleted",
+        )
 
         blockers: list[str] = []
         if (
@@ -434,12 +521,13 @@ class AsyncCustomerService:
                     WorkflowExecution.tenant_id == self.tenant_id,
                     WorkflowExecution.entity_type == "customer",
                     WorkflowExecution.entity_id == customer_id,
+                    WorkflowExecution.status == WorkflowExecutionStatus.COMPLETED,
                 )
                 .limit(1)
             )
             is not None
         ):
-            blockers.append("onboarding workflow executions")
+            blockers.append("completed onboarding workflow executions")
         if (
             await self.db.scalar(
                 select(IdentityVerificationCase.id)
@@ -530,8 +618,38 @@ class AsyncCustomerService:
                 "email": customer.email,
             },
         )
-        # Remove the customer's own audit and status-history rows so the FK
-        # does not block the delete. They are treated as part of the draft.
+
+        execution_ids = list(
+            (
+                await self.db.scalars(
+                    select(WorkflowExecution.id).where(
+                        WorkflowExecution.tenant_id == self.tenant_id,
+                        WorkflowExecution.entity_type == "customer",
+                        WorkflowExecution.entity_id == customer_id,
+                    )
+                )
+            ).all()
+        )
+        if execution_ids:
+            await self.db.execute(
+                delete(WorkflowAuditLog).where(
+                    WorkflowAuditLog.tenant_id == self.tenant_id,
+                    WorkflowAuditLog.workflow_execution_id.in_(execution_ids),
+                )
+            )
+            await self.db.execute(
+                delete(WorkflowStepExecution).where(
+                    WorkflowStepExecution.tenant_id == self.tenant_id,
+                    WorkflowStepExecution.workflow_execution_id.in_(execution_ids),
+                )
+            )
+            await self.db.execute(
+                delete(WorkflowExecution).where(
+                    WorkflowExecution.tenant_id == self.tenant_id,
+                    WorkflowExecution.id.in_(execution_ids),
+                )
+            )
+
         await self.db.execute(
             delete(CustomerAuditLog).where(
                 CustomerAuditLog.tenant_id == self.tenant_id,

@@ -26,7 +26,6 @@
     complianceCases: [],
     verificationCases: [],
     profileSaved: false,
-    acknowledgement: false,
     isLoading: false,
     singleEmployeeMode: false,
     documentTypes: [],
@@ -183,21 +182,6 @@
     container.appendChild(grid);
   }
 
-  function createAcknowledgement(container, text) {
-    const wrapper = make("div", "step-checklist");
-    const labelNode = document.createElement("label");
-    const input = document.createElement("input");
-    input.type = "checkbox";
-    input.checked = false;
-    input.addEventListener("change", function () {
-      state.acknowledgement = input.checked;
-      updateAdvanceState();
-    });
-    labelNode.append(input, make("span", "", text));
-    wrapper.appendChild(labelNode);
-    container.appendChild(wrapper);
-  }
-
   function currentDefinition() {
     return STEPS[state.selectedIndex];
   }
@@ -244,7 +228,6 @@
       ["Intake channel", state.progress.intake_channel || "STAFF_ASSISTED"],
     ]);
     container.appendChild(card);
-    createAcknowledgement(container, "I confirmed that this customer profile belongs to the customer present for onboarding.");
   }
 
   function renderCustomerInformation(container) {
@@ -311,7 +294,6 @@
     });
     container.appendChild(make("p", "text-secondary small", "Check names, date of birth, nationality, country of residence and contact details against the information supplied by the customer."));
     container.appendChild(form);
-    createAcknowledgement(container, "I have reviewed the information and confirmed it is accurate.");
   }
 
   function hasCompletePrimaryAddress(addresses) {
@@ -456,7 +438,6 @@
     });
     card.appendChild(form);
     container.appendChild(card);
-    createAcknowledgement(container, "I confirm that the saved primary address is the customer's current address and that it matches the information provided.");
   }
 
   function categoryCount(category) {
@@ -553,7 +534,18 @@
   }
 
   function computeDocumentStepReady() {
-    return categoryCount("IDENTITY") > 0 && categoryCount("ADDRESS") > 0;
+    if (categoryCount("IDENTITY") === 0 || categoryCount("ADDRESS") === 0) return false;
+    return state.documents.every(function (doc) {
+      if (normalize(doc.status) === "SUPERSEDED") return true;
+      if (["REJECTED", "EXPIRED"].includes(normalize(doc.status))) return false;
+      const reviewStatus = normalize(
+        doc.review_bundle && doc.review_bundle.extraction && doc.review_bundle.extraction.review_status
+      );
+      const extractionStatus = normalize(
+        doc.extraction_state && (doc.extraction_state.extraction_status || doc.extraction_state.status)
+      );
+      return reviewStatus === "APPROVED" && extractionStatus === "COMPLETED";
+    });
   }
 
   function updateDocumentCounts() {
@@ -576,7 +568,8 @@
       state.docUI.warning.classList.add("d-none");
       state.docUI.warning.textContent = "";
     } else {
-      state.docUI.warning.textContent = "Upload at least one identity document and one proof-of-address document before advancing.";
+      state.docUI.warning.textContent =
+        "Every current identity and address document must have completed OCR/extraction and human approval before advancing.";
       state.docUI.warning.classList.remove("d-none");
     }
   }
@@ -696,7 +689,7 @@
     return Boolean(
       state.reviewBundle &&
       state.reviewBundle.extraction &&
-      normalize(state.reviewBundle.extraction.review_status) === "PENDING_REVIEW"
+      normalize(state.reviewBundle.extraction.review_status) === "PENDINGREVIEW"
     );
   }
 
@@ -751,7 +744,7 @@
   function applyReviewState() {
     if (!state.reviewBundle) return;
     const extraction = state.reviewBundle.extraction || {};
-    const pending = normalize(extraction.review_status) === "PENDING_REVIEW";
+    const pending = normalize(extraction.review_status) === "PENDINGREVIEW";
     document.querySelectorAll("#doc-step-review-form input, #doc-step-review-form button").forEach(function (node) {
       node.disabled = !pending;
     });
@@ -1017,14 +1010,27 @@
     try {
       let verificationCase = state.verificationCases.find(function (c) {
         return normalize(c.verification_type) === category &&
-               ["NOT_STARTED", "PENDING", "UNDER_REVIEW"].includes(normalize(c.status));
+               ["NOTSTARTED", "PENDING", "UNDERREVIEW"].includes(normalize(c.status));
       });
       if (!verificationCase) {
-        verificationCase = await request(customerPath("/onboarding/verification-cases"), {
-          method: "POST",
-          body: { verification_type: category },
-        });
-        state.verificationCases.push(verificationCase);
+        try {
+          verificationCase = await request(customerPath("/onboarding/verification-cases"), {
+            method: "POST",
+            body: { verification_type: category },
+          });
+          state.verificationCases.push(verificationCase);
+        } catch (error) {
+          if (error && error.status === 409) {
+            await loadVerificationCases();
+            verificationCase = state.verificationCases.find(function (c) {
+              return normalize(c.verification_type) === category &&
+                    ["NOTSTARTED", "PENDING", "UNDERREVIEW"].includes(normalize(c.status));
+            });
+            if (!verificationCase) throw error;
+          } else {
+            throw error;
+          }
+        }
       }
 
       const body = new FormData();
@@ -1100,11 +1106,6 @@
 
     const review = make("div", "");
     container.appendChild(review);
-
-    createAcknowledgement(
-      container,
-      "I confirmed that the required identity and address documents have been uploaded and reviewed."
-    );
 
     const warning = make("div", "alert alert-warning mb-0 d-none");
     container.appendChild(warning);
@@ -1205,8 +1206,6 @@
       });
     }
 
-    createAcknowledgement(container, "I confirmed that every required verification case is approved, or that the customer was completed through an authorized branch fast-track action.");
-
     state.stepDataReady = computeVerificationDataReady();
 
     if (!state.stepDataReady) {
@@ -1272,7 +1271,6 @@
       });
     }
     container.appendChild(list);
-    createAcknowledgement(container, "I reviewed the customer's compliance obligations and resolved or formally dispositioned all items required before approval.");
     const unresolved = state.complianceCases.some(function (item) {
       return !["RESOLVED", "CLOSED"].includes(normalize(item.status));
     });
@@ -1296,12 +1294,10 @@
     card.appendChild(make("h3", "", "Final approval"));
     card.appendChild(make("p", "", "Only the Compliance Officer (or an Administrator) may complete this step. FinPilot records the final workflow transition. Completing the standard Approved step also moves an eligible customer from NEW through PENDING_VERIFICATION to VERIFIED, with status history and audit events."));
     container.appendChild(card);
-    createAcknowledgement(container, "I confirm all required customer onboarding, identity verification and compliance checks are complete and approve this customer.");
   }
 
   async function renderSelectedStep() {
     if (state.selectedIndex < 0 || state.selectedIndex >= STEPS.length) return;
-    state.acknowledgement = false;
     state.stepDataReady = true;
     byId("step-notes").value = "";
     hideAccessMessage();
@@ -1371,8 +1367,7 @@
     const step = currentExecutionStep();
     const roleAllowed = isViewingCurrentStep() && roleCanAdvance(step);
     const dataReady = state.stepDataReady !== false;
-    const ackReady = state.acknowledgement === true;
-    const canAdvance = roleAllowed && dataReady && ackReady && !state.isLoading;
+    const canAdvance = roleAllowed && dataReady && !state.isLoading;
     button.disabled = !canAdvance;
     button.classList.toggle("d-none", !roleAllowed || !isViewingCurrentStep());
     if (!roleAllowed) {
@@ -1381,8 +1376,6 @@
       setText("advance-help", "Save a complete address and mark it as primary before continuing.");
     } else if (!dataReady) {
       setText("advance-help", "Complete the required work for this step before continuing.");
-    } else if (!ackReady) {
-      setText("advance-help", "Confirm the step checklist to enable the advance button.");
     } else {
       setText("advance-help", "Your role is authorized. You can now record this step as completed.");
     }
@@ -1437,7 +1430,6 @@
           result: {
             step_slug: definition.slug,
             step_name: definition.name,
-            checklist_confirmed: true,
             advanced_by_role: state.user.role,
           },
         },
