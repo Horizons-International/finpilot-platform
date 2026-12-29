@@ -2,7 +2,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, status
-from pydantic import EmailStr
+from pydantic import BaseModel, EmailStr, Field
 
 from app.core.async_dependencies import get_async_customer_service
 from app.core.async_security import require_async_roles
@@ -20,6 +20,10 @@ from app.utils.constants import DEFAULT_PAGE, DEFAULT_PAGE_SIZE
 from app.utils.enums import CustomerStatus, UserRole
 
 router = APIRouter(prefix="/api/v1/customers", tags=["Customers"])
+
+
+class CustomerArchiveRequest(BaseModel):
+    reason: str | None = Field(default=None, max_length=1000)
 
 
 @router.post(
@@ -125,14 +129,82 @@ async def update_customer_status(
     )
 
 
+@router.post(
+    "/{customer_id}/archive",
+    response_model=APIResponse[CustomerResponse],
+    status_code=status.HTTP_200_OK,
+    summary="Archive customer",
+    description=(
+        "Hides the customer from the default list without deleting evidence. "
+        "Blocked while an onboarding workflow is in progress or an open "
+        "compliance case exists."
+    ),
+)
+async def archive_customer(
+    request: Request,
+    customer_id: UUID,
+    payload: CustomerArchiveRequest | None = None,
+    service: AsyncCustomerService = Depends(get_async_customer_service),
+    current_user: dict[str, Any] = Depends(
+        require_async_roles(UserRole.ADMINISTRATOR, resource_type="customer")
+    ),
+) -> APIResponse[CustomerResponse]:
+    customer = await service.archive_customer(
+        customer_id=customer_id,
+        archived_by=UUID(current_user["sub"]),
+        email=current_user["email"],
+        ip_address=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+        reason=payload.reason if payload else None,
+    )
+    return APIResponse(
+        success=True,
+        message="Customer archived successfully.",
+        data=CustomerResponse.model_validate(customer),
+    )
+
+
+@router.delete(
+    "/{customer_id}",
+    response_model=APIResponse[None],
+    status_code=status.HTTP_200_OK,
+    summary="Delete an empty customer profile",
+    description=(
+        "Deletes a NEW customer that has no workflow, verification, document, "
+        "compliance, risk, or audit records. Returns 400 with the blocking "
+        "records otherwise; archive the customer in that case."
+    ),
+)
+async def delete_customer(
+    request: Request,
+    customer_id: UUID,
+    service: AsyncCustomerService = Depends(get_async_customer_service),
+    current_user: dict[str, Any] = Depends(
+        require_async_roles(UserRole.ADMINISTRATOR, resource_type="customer")
+    ),
+) -> APIResponse[None]:
+    await service.delete_customer(
+        customer_id=customer_id,
+        deleted_by=UUID(current_user["sub"]),
+        email=current_user["email"],
+        ip_address=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+    )
+    return APIResponse(
+        success=True,
+        message="Customer deleted successfully.",
+        data=None,
+    )
+
+
 @router.get(
     "",
     response_model=APIResponse[CustomerListResponse],
     status_code=status.HTTP_200_OK,
     summary="Search customers",
     description=(
-        "Searches customers by ID, name, phone number, or email "
-        "with pagination, filtering, and sorting."
+        "Searches customers by ID, name, phone number, or email with pagination, "
+        "filtering, and sorting."
     ),
 )
 async def search_customers(
@@ -149,6 +221,7 @@ async def search_customers(
         default=None, description="Filter by email address."
     ),
     status: CustomerStatus | None = Query(default=None),
+    include_archived: bool = Query(default=False),
     page: int = Query(default=DEFAULT_PAGE),
     page_size: int = Query(default=DEFAULT_PAGE_SIZE),
     sort_by: str = Query(default=CustomerSortField.CREATED_AT),
@@ -169,6 +242,7 @@ async def search_customers(
         phone_number=phone_number,
         email=str(email) if email is not None else None,
         status=status,
+        include_archived=include_archived,
         page=page,
         page_size=page_size,
         sort_by=sort_by,

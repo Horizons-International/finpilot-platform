@@ -19,6 +19,7 @@ class CustomerStatus(str, Enum):
     VERIFIED = "verified"
     SUSPENDED = "suspended"
     REJECTED = "rejected"
+    ARCHIVED = "archived"
 
 
 class AuditEventType(str, Enum):
@@ -40,6 +41,8 @@ class AuditEventType(str, Enum):
     CUSTOMER_CREATED = "CUSTOMER_CREATED"
     CUSTOMER_UPDATED = "CUSTOMER_UPDATED"
     CUSTOMER_STATUS_CHANGED = "CUSTOMER_STATUS_CHANGED"
+    CUSTOMER_ARCHIVED = "CUSTOMER_ARCHIVED"
+    CUSTOMER_DELETED = "CUSTOMER_DELETED"
 
     ACCESS_DENIED = "ACCESS_DENIED"
 

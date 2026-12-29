@@ -4,11 +4,18 @@ from datetime import datetime, timezone
 from typing import Any, NoReturn
 from uuid import UUID
 
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.compliance_case import ComplianceCase
 from app.models.customer import Customer
 from app.models.customer_audit_log import CustomerAuditLog
+from app.models.customer_risk_assessment_history import CustomerRiskAssessmentHistory
+from app.models.customer_risk_profile import CustomerRiskProfile
 from app.models.customer_status_history import CustomerStatusHistory
+from app.models.document import CustomerDocument
+from app.models.verification_case import IdentityVerificationCase
+from app.models.workflow import WorkflowExecution
 from app.repositories.async_customer_repository import AsyncCustomerRepository
 from app.schemas.customer import (
     CustomerCreate,
@@ -19,20 +26,47 @@ from app.schemas.customer import (
 from app.services.async_audit_service import AsyncAuditService
 from app.utils.audit import serialize_audit_value
 from app.utils.constants import DEFAULT_PAGE, DEFAULT_PAGE_SIZE
-from app.utils.enums import AuditEventType, CustomerStatus
+from app.utils.enums import (
+    AuditEventType,
+    ComplianceCaseStatus,
+    CustomerStatus,
+    WorkflowExecutionStatus,
+)
 from app.utils.errors import bad_request, not_found
 from app.utils.pagination import validate_pagination
 
 ALLOWED_STATUS_TRANSITIONS = {
-    CustomerStatus.NEW: {CustomerStatus.PENDING_VERIFICATION, CustomerStatus.REJECTED},
+    CustomerStatus.NEW: {
+        CustomerStatus.PENDING_VERIFICATION,
+        CustomerStatus.REJECTED,
+        CustomerStatus.ARCHIVED,
+    },
     CustomerStatus.PENDING_VERIFICATION: {
         CustomerStatus.VERIFIED,
         CustomerStatus.REJECTED,
+        CustomerStatus.ARCHIVED,
     },
-    CustomerStatus.VERIFIED: {CustomerStatus.SUSPENDED},
-    CustomerStatus.SUSPENDED: {CustomerStatus.VERIFIED, CustomerStatus.REJECTED},
-    CustomerStatus.REJECTED: set(),
+    CustomerStatus.VERIFIED: {
+        CustomerStatus.SUSPENDED,
+        CustomerStatus.ARCHIVED,
+    },
+    CustomerStatus.SUSPENDED: {
+        CustomerStatus.VERIFIED,
+        CustomerStatus.REJECTED,
+        CustomerStatus.ARCHIVED,
+    },
+    CustomerStatus.REJECTED: {
+        CustomerStatus.ARCHIVED,
+    },
+    CustomerStatus.ARCHIVED: set(),
 }
+
+_OPEN_COMPLIANCE_STATUSES = (
+    ComplianceCaseStatus.OPEN,
+    ComplianceCaseStatus.ASSIGNED,
+    ComplianceCaseStatus.UNDER_REVIEW,
+    ComplianceCaseStatus.ESCALATED,
+)
 
 
 class AsyncCustomerService:
@@ -100,7 +134,6 @@ class AsyncCustomerService:
         existing = await self.repository.get_by_email(str(customer_data.email))
         if existing is not None:
             raise bad_request("Email is already registered.")
-
         customer = Customer(
             tenant_id=self.tenant_id,
             first_name=customer_data.first_name,
@@ -168,10 +201,11 @@ class AsyncCustomerService:
         commit: bool = True,
     ) -> Customer:
         customer = await self.get_customer(customer_id)
+        if customer.status == CustomerStatus.ARCHIVED:
+            raise bad_request("Archived customers cannot be modified.")
         update_data = customer_data.model_dump(exclude_unset=True)
         if not update_data:
             raise bad_request("No customer fields were provided for update.")
-
         changed_fields: list[tuple[str, object | None, object | None]] = []
         for field, new_value in update_data.items():
             old_value = getattr(customer, field)
@@ -179,7 +213,6 @@ class AsyncCustomerService:
                 changed_fields.append((field, old_value, new_value))
         if not changed_fields:
             raise bad_request("No customer fields were changed.")
-
         changed_field_names = {field for field, _, _ in changed_fields}
         if "email" in changed_field_names:
             new_email = update_data["email"]
@@ -188,7 +221,6 @@ class AsyncCustomerService:
             )
             if existing is not None and existing.id != customer_id:
                 raise bad_request("Email is already registered.")
-
         for field, _, new_value in changed_fields:
             setattr(customer, field, new_value)
         customer = await self.repository.update(customer)
@@ -279,6 +311,242 @@ class AsyncCustomerService:
         await self.db.refresh(customer)
         return customer
 
+    async def archive_customer(
+        self,
+        customer_id: UUID,
+        archived_by: UUID,
+        *,
+        email: str | None = None,
+        ip_address: str | None = None,
+        user_agent: str | None = None,
+        reason: str | None = None,
+    ) -> Customer:
+        """Hide a customer from the default list without deleting evidence.
+
+        Refused while the customer has an in-progress onboarding execution or
+        an open compliance case. The record and every related row are retained
+        for audit; only the status changes.
+        """
+        customer = await self.get_customer(customer_id)
+        if customer.status == CustomerStatus.ARCHIVED:
+            return customer
+
+        active_execution = await self.db.scalar(
+            select(WorkflowExecution.id)
+            .where(
+                WorkflowExecution.tenant_id == self.tenant_id,
+                WorkflowExecution.entity_type == "customer",
+                WorkflowExecution.entity_id == customer_id,
+                WorkflowExecution.status == WorkflowExecutionStatus.IN_PROGRESS,
+            )
+            .limit(1)
+        )
+        if active_execution is not None:
+            raise bad_request(
+                "Cancel the in-progress onboarding workflow "
+                "before archiving this customer."
+            )
+
+        open_compliance_case = await self.db.scalar(
+            select(ComplianceCase.id)
+            .where(
+                ComplianceCase.tenant_id == self.tenant_id,
+                ComplianceCase.customer_id == customer_id,
+                ComplianceCase.status.in_(_OPEN_COMPLIANCE_STATUSES),
+            )
+            .limit(1)
+        )
+        if open_compliance_case is not None:
+            raise bad_request(
+                "Resolve or close the open compliance case "
+                "before archiving this customer."
+            )
+
+        old_status = customer.status
+        customer.status = CustomerStatus.ARCHIVED
+        customer = await self.repository.update(customer)
+        self.db.add(
+            CustomerStatusHistory(
+                tenant_id=self.tenant_id,
+                customer_id=customer.id,
+                old_status=old_status,
+                new_status=CustomerStatus.ARCHIVED,
+                changed_by=archived_by,
+                changed_at=datetime.now(timezone.utc),
+            )
+        )
+        await self.audit_service.log_event(
+            event_type=AuditEventType.CUSTOMER_ARCHIVED,
+            user_id=archived_by,
+            email=email,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            resource_type="customer",
+            resource_id=customer.id,
+            extra_metadata={"reason": reason or "", "old_status": old_status.value},
+        )
+        await self._field_audit(
+            customer_id=customer.id,
+            user_id=archived_by,
+            action="ARCHIVE CUSTOMER",
+            old_value={"status": old_status.value},
+            new_value={"status": CustomerStatus.ARCHIVED.value, "reason": reason or ""},
+        )
+        await self._enqueue_webhook(
+            "customer.updated",
+            {
+                "customer_id": str(customer.id),
+                "status": customer.status.value,
+                "changed_fields": ["status"],
+            },
+        )
+        await self.db.commit()
+        await self.db.refresh(customer)
+        return customer
+
+    async def delete_customer(
+        self,
+        customer_id: UUID,
+        deleted_by: UUID,
+        *,
+        email: str | None = None,
+        ip_address: str | None = None,
+        user_agent: str | None = None,
+    ) -> None:
+        """Hard-delete a customer that has no operational records.
+
+        Only a NEW customer with no workflow execution, verification case,
+        document, compliance case, risk profile, risk history, or non-creation
+        audit rows can be deleted. Anything else must be archived instead.
+        """
+        customer = await self.get_customer(customer_id)
+        if customer.status != CustomerStatus.NEW:
+            raise bad_request(
+                "Only a NEW customer with no onboarding records can be deleted. "
+                "Archive this customer instead."
+            )
+
+        blockers: list[str] = []
+        if (
+            await self.db.scalar(
+                select(WorkflowExecution.id)
+                .where(
+                    WorkflowExecution.tenant_id == self.tenant_id,
+                    WorkflowExecution.entity_type == "customer",
+                    WorkflowExecution.entity_id == customer_id,
+                )
+                .limit(1)
+            )
+            is not None
+        ):
+            blockers.append("onboarding workflow executions")
+        if (
+            await self.db.scalar(
+                select(IdentityVerificationCase.id)
+                .where(
+                    IdentityVerificationCase.tenant_id == self.tenant_id,
+                    IdentityVerificationCase.customer_id == customer_id,
+                )
+                .limit(1)
+            )
+            is not None
+        ):
+            blockers.append("verification cases")
+        if (
+            await self.db.scalar(
+                select(CustomerDocument.id)
+                .where(
+                    CustomerDocument.tenant_id == self.tenant_id,
+                    CustomerDocument.customer_id == customer_id,
+                )
+                .limit(1)
+            )
+            is not None
+        ):
+            blockers.append("uploaded documents")
+        if (
+            await self.db.scalar(
+                select(ComplianceCase.id)
+                .where(
+                    ComplianceCase.tenant_id == self.tenant_id,
+                    ComplianceCase.customer_id == customer_id,
+                )
+                .limit(1)
+            )
+            is not None
+        ):
+            blockers.append("compliance cases")
+        if (
+            await self.db.scalar(
+                select(CustomerRiskProfile.id)
+                .where(
+                    CustomerRiskProfile.tenant_id == self.tenant_id,
+                    CustomerRiskProfile.customer_id == customer_id,
+                )
+                .limit(1)
+            )
+            is not None
+        ):
+            blockers.append("risk assessments")
+        if (
+            await self.db.scalar(
+                select(CustomerRiskAssessmentHistory.id)
+                .where(
+                    CustomerRiskAssessmentHistory.tenant_id == self.tenant_id,
+                    CustomerRiskAssessmentHistory.customer_id == customer_id,
+                )
+                .limit(1)
+            )
+            is not None
+        ):
+            blockers.append("risk assessment history")
+        extra_audit_rows = await self.db.scalar(
+            select(func.count(CustomerAuditLog.id)).where(
+                CustomerAuditLog.tenant_id == self.tenant_id,
+                CustomerAuditLog.customer_id == customer_id,
+                CustomerAuditLog.action != "CREATE CUSTOMER",
+            )
+        )
+        if int(extra_audit_rows or 0) > 0:
+            blockers.append("customer audit history")
+
+        if blockers:
+            raise bad_request(
+                "Customer has " + ", ".join(blockers) + " and cannot be deleted. "
+                "Archive it instead."
+            )
+
+        await self.audit_service.log_event(
+            event_type=AuditEventType.CUSTOMER_DELETED,
+            user_id=deleted_by,
+            email=email,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            resource_type="customer",
+            resource_id=customer_id,
+            extra_metadata={
+                "first_name": customer.first_name,
+                "last_name": customer.last_name,
+                "email": customer.email,
+            },
+        )
+        # Remove the customer's own audit and status-history rows so the FK
+        # does not block the delete. They are treated as part of the draft.
+        await self.db.execute(
+            delete(CustomerAuditLog).where(
+                CustomerAuditLog.tenant_id == self.tenant_id,
+                CustomerAuditLog.customer_id == customer_id,
+            )
+        )
+        await self.db.execute(
+            delete(CustomerStatusHistory).where(
+                CustomerStatusHistory.tenant_id == self.tenant_id,
+                CustomerStatusHistory.customer_id == customer_id,
+            )
+        )
+        await self.db.delete(customer)
+        await self.db.commit()
+
     async def search_customers(
         self,
         customer_id: UUID | None = None,
@@ -286,6 +554,7 @@ class AsyncCustomerService:
         phone_number: str | None = None,
         email: str | None = None,
         status: CustomerStatus | None = None,
+        include_archived: bool = False,
         page: int = DEFAULT_PAGE,
         page_size: int = DEFAULT_PAGE_SIZE,
         sort_by: str = "created_at",
@@ -299,6 +568,7 @@ class AsyncCustomerService:
                 phone_number=phone_number,
                 email=email,
                 status=status,
+                include_archived=include_archived,
                 page=page,
                 page_size=page_size,
                 sort_by=sort_by,
